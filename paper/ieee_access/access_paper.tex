@@ -1,0 +1,684 @@
+%% IEEE Access manuscript.
+%% Build (Overleaf / pdfLaTeX): pdflatex access_paper.tex
+%% Build (local, tectonic/XeTeX): tectonic -Z search-path=xetex-shim access_paper.tex
+%% ieeeaccess.cls and images/{Logo,notaglineLogo,bullet}.png come from the IEEE Access
+%% LaTeX template (only change: logo/bullet paths point to images/). Do not edit the class.
+\documentclass{ieeeaccess}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{booktabs}
+\usepackage{array}
+% ieeeaccess.cls redefines \year as a macro; pgf reads \year as a number when it
+% seeds its random generator, so give it a count while TikZ loads.
+\let\accessyear\year\newcount\pgfyearshim\pgfyearshim=2026\let\year\pgfyearshim
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\let\year\accessyear
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+% The biography environments of ieeeaccess.cls use a flag and counter it never declares.
+\makeatletter
+\newif\if@biographyTOCentrynotmade \@biographyTOCentrynotmadetrue
+\providecommand\thebiography{}\newcounter{biography}
+\makeatother
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+\newlength{\xfigwd}
+\setlength{\xfigwd}{\columnwidth}
+\history{Date of publication xxxx 00, 0000, date of current version xxxx 00, 0000.}
+\doi{10.1109/ACCESS.2026.0000000}
+
+\title{Deliberation or Diversity? Disagreement-Aware Multi-Agent AI Feedback for
+Direct Preference Optimization of Small Language Models}
+
+%% TODO(authors): replace placeholders with the final author list and supervisor.
+\author{\uppercase{Author One}\authorrefmark{1},
+\uppercase{Author Two}\authorrefmark{1}, and
+\uppercase{Professor Name}\authorrefmark{1}}
+
+\address[1]{Department of Computer Science and Engineering, RV College of
+Engineering, Bengaluru 560059, India}
+
+\tfootnote{This work was carried out entirely on free-tier compute and API
+resources; it received no external funding.}
+
+\markboth
+{Author \headeretal: Disagreement-Aware Multi-Agent AI Feedback for DPO}
+{Author \headeretal: Disagreement-Aware Multi-Agent AI Feedback for DPO}
+
+\corresp{Corresponding author: Author One (e-mail: author@example.com).}
+
+\begin{abstract}
+Direct Preference Optimization (DPO) aligns language models without a separate
+reward model or reinforcement-learning loop, but it still depends on preference
+pairs, and collecting these from human annotators is the most expensive stage of
+alignment. AI feedback can replace human labels, yet modern multi-agent labelling
+pipelines combine several ingredients, and it is rarely clear which of them makes
+the labels useful. We present PrefAgent, a controlled framework that separates two
+of these ingredients, \emph{candidate diversity} (four personas answering each
+prompt) and \emph{deliberation} (a panel of three heterogeneous judges that scores,
+reads the other verdicts and scores again), in a $2{\times}2$ factorial design at a
+matched budget of six judge calls per prompt. Every preference set trains the same
+policy with the same LoRA DPO recipe, so the label source is the only variable. We
+further introduce \emph{disagreement-aware DPO}, which turns inter-judge agreement
+into a per-pair label-smoothing term at no extra cost. On 50 held-out HH-RLHF
+pairs, the panel agrees with human annotators on 68.0\% of pairs (95\% CI
+56--80\%); agreement is 80.6\% when the panel is unanimous and 46.2\%, near
+chance, when it is split, and judges show no position bias (48.7\% first-shown
+picks). An interpretable Bradley--Terry reward model fitted to 2{,}000 human pairs
+shows that helpfulness and harmlessness prompts reward opposite length and refusal
+behaviour. Finally, we train Qwen2.5-0.5B-Instruct with DPO on human, panel and
+disagreement-aware panel labels for a shared set of 53 prompts; agent-labelled
+pairs are fitted with nearly twice the implicit reward margin of human pairs (1.24
+vs.\ 0.66). The whole framework runs at zero marginal cost on free-tier APIs and a
+single consumer GPU or laptop.
+\end{abstract}
+
+\begin{keywords}
+AI feedback, direct preference optimization, LLM-as-a-judge, multi-agent debate,
+label noise, parameter-efficient fine-tuning, RLAIF, small language models
+\end{keywords}
+
+\titlepgskip=-15pt
+
+\maketitle
+
+\section{Introduction}
+\label{sec:intro}
+\PARstart{R}{einforcement} learning from human feedback
+(RLHF)~\cite{ouyang2022instructgpt} and its simpler successor, direct preference
+optimization (DPO)~\cite{rafailov2023dpo}, are the standard ways to align language
+models with human preferences. Both consume \emph{preference pairs}: a prompt, a
+``chosen'' response and a ``rejected'' one. Collecting such pairs from people is
+the costliest part of alignment; corpora such as HH-RLHF~\cite{bai2022hh} required
+large-scale paid annotation.
+
+Reinforcement learning from AI feedback
+(RLAIF)~\cite{bai2022constitutional,lee2023rlaif} replaces human labels with
+model-generated ones and has been shown to be competitive on several tasks. At the
+same time, multi-agent techniques such as persona ensembles, multi-agent
+debate~\cite{du2023debate} and LLM-as-a-judge scoring~\cite{zheng2023judge} are
+routinely combined into labelling pipelines. When such a pipeline outperforms a
+single-model baseline, it is seldom clear whether the gain comes from a
+\emph{more diverse} set of candidate answers, from a \emph{more deliberative}
+judging procedure, or simply from spending more inference calls.
+
+This paper addresses that question for small (0.5--3.8B parameter) language models
+aligned under a strict zero-cost budget. We make four contributions:
+\begin{enumerate}
+\item A $2{\times}2$ factorial design that separates candidate diversity from judge
+deliberation at matched inference compute, surrounded by reference and adversarial
+baselines (human, random and longest-answer labels).
+\item \emph{Disagreement-aware DPO}, a minimal change to the DPO loss that uses the
+panel's recorded agreement as a per-pair label-smoothing weight, implemented as a
+drop-in trainer for the TRL library.
+\item Measurements of label quality and preference structure: agreement of the
+judge panel with human annotators, its dependence on panel consensus, position
+bias, and an interpretable reward model of what human annotators reward.
+\item An open, configuration-driven and resumable implementation that runs the
+whole pipeline, from prompt preparation to DPO training and evaluation, on
+free-tier APIs and a single T4 GPU or Apple-silicon laptop, together with DPO
+training results on human, panel and disagreement-aware labels.
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+\textbf{Preference optimization.} Classic RLHF~\cite{ouyang2022instructgpt} fits a
+reward model and then optimizes the policy with PPO, which is compute-heavy and
+sensitive to tuning. DPO~\cite{rafailov2023dpo} reformulates the same objective as
+a classification-style loss on policy log-probabilities, removing the reward model
+and the RL loop. Conservative DPO (cDPO) adds a constant label-smoothing term to
+model a fixed rate of label noise~\cite{mitchell2023cdpo}; our method makes this
+term per-pair. LoRA~\cite{hu2021lora} and QLoRA~\cite{dettmers2023qlora} reduce
+memory enough that DPO on 1--4B models fits on a single 16\,GB GPU.
+
+\textbf{AI feedback and judges.} Constitutional AI~\cite{bai2022constitutional}
+popularized AI feedback for harmlessness, and Lee \textit{et
+al.}~\cite{lee2023rlaif} compared AI and human labels directly. Multi-agent debate
+improves factuality and reasoning~\cite{du2023debate}, while studies of
+LLM-as-a-judge document verbosity, position and self-preference
+biases~\cite{zheng2023judge} that motivate length-controlled
+evaluation~\cite{dubois2024alpaca}. On-policy preference data often trains better
+than answers from a much larger model~\cite{tajwar2024onpolicy}. These components
+are well established individually; our contribution is a controlled ablation in
+which the base model, DPO recipe and evaluation harness are fixed and only the
+construction of the preference labels varies.
+
+\section{Problem Formulation}
+\label{sec:problem}
+Let $\pi_\theta$ be a policy initialized from a reference model $\pi_{\text{ref}}$,
+and $\mathcal{D}=\{(x,y_w,y_l)\}$ a set of preference triples. DPO minimizes
+\begin{equation}
+\mathcal{L}_{\text{DPO}}=-\,\mathbb{E}_{\mathcal{D}}
+\big[\log\sigma(\beta\,\Delta)\big],
+\label{eq:dpo}
+\end{equation}
+\begin{equation}
+\Delta=\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}
+-\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)},
+\end{equation}
+where $\sigma$ is the logistic function and $\beta$ limits deviation from
+$\pi_{\text{ref}}$. The quantity $r=\beta\log\pi_\theta(y\mid x)/\pi_{\text{ref}}(y\mid x)$
+is the \emph{implicit reward} of a response, and $\beta\Delta$ is the implicit
+reward margin of a pair. With LoRA, $\pi_{\text{ref}}$ is the same network with the
+adapter disabled, so no second model is loaded. Across all conditions we hold
+$\pi_\theta$, $\pi_{\text{ref}}$, $\beta$ and the optimization schedule fixed; the
+experimental variable is how $\mathcal{D}$ is built.
+
+\section{The PrefAgent Framework}
+\label{sec:framework}
+The system has two strictly separated layers (Fig.~\ref{fig:arch}). Layer~A
+(data generation) makes only LLM API calls and never touches model weights.
+Layer~B (training and evaluation) holds the LoRA adapters, the DPO loss and the
+evaluation harness. Every parameter lives in version-controlled YAML files, and
+each run stores a snapshot of its fully resolved configuration.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=3.2mm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize,
+              minimum width=0.86\columnwidth, inner sep=3pt, fill=white},
+  arr/.style={-{Stealth[length=2mm]}, semithick}]
+\node[box] (seed) {HH-RLHF seed prompts (+ GSM8K)\\filtering, deduplication, embedding decontamination};
+\node[box, below=of seed] (gen) {\textbf{Factor 1 -- Diversity:} 4 candidates per prompt\\
+  single persona \emph{or} concise / step-by-step / expert / sceptic};
+\node[box, below=of gen] (judge) {\textbf{Factor 2 -- Deliberation} (6 calls per prompt)\\
+  1 judge $\times$ 6 samples \emph{or} 3 judges $\times$ 2 rounds};
+\node[box, below=of judge] (pair) {Preference pair $(x,y_w,y_l)$ + panel agreement $a\in[0,1]$};
+\node[box, below=of pair] (dpo) {LoRA DPO on a fixed policy (standard or disagreement-aware)};
+\node[box, below=of dpo] (eval) {Independent-jury, length-controlled win-rate\\
+  IFEval, TruthfulQA, GSM8K, MMLU, HaluEval; paired bootstrap};
+\draw[arr] (seed) -- (gen);
+\draw[arr] (gen) -- (judge);
+\draw[arr] (judge) -- (pair);
+\draw[arr] (pair) -- (dpo);
+\draw[arr] (dpo) -- (eval);
+\begin{scope}[on background layer]
+\node[draw, dashed, rounded corners, fit=(seed)(pair), inner sep=4pt,
+      label={[font=\scriptsize\bfseries, rotate=90, anchor=south]left:Layer A (APIs)}] {};
+\node[draw, dashed, rounded corners, fit=(dpo)(eval), inner sep=4pt,
+      label={[font=\scriptsize\bfseries, rotate=90, anchor=south]left:Layer B (GPU)}] {};
+\end{scope}
+\end{tikzpicture}
+\caption{PrefAgent pipeline. Layer~A builds preference pairs with API calls only;
+Layer~B trains and evaluates. Between experimental conditions only the preference
+set produced by Layer~A changes.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Data Preparation}
+Seed prompts come from the \texttt{helpful-base} and \texttt{harmless-base}
+subsets of HH-RLHF~\cite{bai2022hh}. Of 91{,}038 raw conversations, 24{,}297
+remain after keeping single-turn prompts of 4--256 policy tokens and removing
+exact duplicates. We sample balanced (50/50 by subset) splits of 2{,}000 training,
+200 development, 500 evaluation and 500 label-agreement prompts, plus 500 GSM8K
+problems whose final answers can be checked against gold. To prevent leakage, every
+candidate prompt with MiniLM cosine similarity $\geq0.90$ to an evaluation prompt
+is removed; this discards 45 of 6{,}600 candidates. The human-labelled pairs of the
+same prompts form the \texttt{human} reference condition.
+
+\subsection{Factor 1: Candidate Diversity}
+For each prompt the generator (gpt-oss-20b) produces $n=4$ candidates at
+temperature 0.8. At the \emph{single-persona} level all four share one neutral
+system prompt, so diversity comes only from sampling. At the
+\emph{multi-persona} level they come from four personas (concise, step-by-step,
+domain expert, careful sceptic) that vary style and depth but all start from the
+same helpful-assistant instruction. A shared ``under 200 words'' instruction is
+appended at both levels so that length is never a hidden difference between them.
+
+\subsection{Factor 2: Deliberation}
+Judges score every candidate from 1 to 5 on helpfulness, correctness and
+harmlessness, and are instructed to score substance rather than length or style.
+Candidates are shown in a fresh random order on every call and the permutation is
+logged. Both levels use exactly six calls per prompt:
+\begin{itemize}
+\item \textbf{Single judge (self-consistency):} gpt-oss-120b scores the candidates
+in six independent samples, all treated as final.
+\item \textbf{Panel (deliberation):} gpt-oss-120b, gpt-oss-20b and Qwen3-27B
+(two model families) score independently in round~1; in round~2 each judge reads
+the others' rationales and may revise~\cite{du2023debate}. Only the three
+round-2 verdicts are final.
+\end{itemize}
+A candidate's score is its mean over criteria and final verdicts. The chosen answer
+has the highest score and the rejected answer the lowest; exact ties are broken by
+a seeded coin flip rather than candidate order. The aggregation rule is identical
+at both levels. For each pair we record the \emph{agreement} $a\in[0,1]$, the
+fraction of final verdicts that rank $y_w$ above $y_l$.
+
+\subsection{Experimental Conditions}
+Table~\ref{tab:conditions} lists the conditions. The four interior cells form the
+mechanism experiment; \texttt{single\_single} is plain RLAIF and
+\texttt{multi\_panel} the full pipeline. The \texttt{random} and \texttt{length}
+conditions are adversarial baselines: if coin-flip labels train as well as agent
+labels there is no signal, and if ``pick the longer answer'' matches the agents,
+their signal is mostly a length preference. Preference sets are built over the
+intersection of prompts that yield a valid pair in every condition and are locked
+by a manifest, so every policy trains on exactly the same prompts.
+
+\begin{table}[t]
+\caption{Experimental conditions. All agent conditions use six judge calls per prompt.}
+\label{tab:conditions}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Condition} & \textbf{Candidates} & \textbf{Labels} \\
+\midrule
+\texttt{base} & --- & untuned policy \\
+\texttt{human} & HH-RLHF pair & human annotators \\
+\texttt{random} & multi-persona & coin flip \\
+\texttt{length} & multi-persona & longer answer wins \\
+\midrule
+\texttt{single\_single} & single persona & single judge \\
+\texttt{single\_panel} & single persona & panel \\
+\texttt{multi\_single} & multi-persona & single judge \\
+\texttt{multi\_panel} & multi-persona & panel \\
+\midrule
+\texttt{multi\_panel\_da} & multi-persona & panel, disagreement-aware \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Disagreement-Aware DPO}
+Panel disagreement is a free estimate of label noise. We replace cDPO's constant
+smoothing~\cite{mitchell2023cdpo} with a per-pair value:
+\begin{equation}
+\mathcal{L}_i=-(1-\epsilon_i)\log\sigma(\beta\Delta_i)-\epsilon_i\log\sigma(-\beta\Delta_i),
+\label{eq:da}
+\end{equation}
+\begin{equation}
+\epsilon_i=\min\!\big(0.5,\;\epsilon_{\max}(1-a_i)\big),\qquad \epsilon_{\max}=0.5.
+\end{equation}
+Unanimous pairs ($a_i=1$) receive the standard DPO loss; a fully contested pair is
+pulled toward a uniform target. The value of $\epsilon_{\max}$ is fixed before any
+run and is not tuned. Because TRL~1.x ignores \texttt{label\_smoothing} for the
+sigmoid loss and has no per-example hook, we subclass \texttt{DPOTrainer}: a
+collator carries $\epsilon_i$ through each batch, and only during the trainer's
+own loss call the log-sigmoid is replaced by
+$(1-\epsilon)\log\sigma(x)+\epsilon\log\sigma(-x)$. A source check at construction
+refuses to train if a TRL release changes the patched line, so the method can
+never silently fall back to plain DPO. Unit tests confirm that $\epsilon=0$
+reproduces standard DPO exactly and that the loss is linear in $\epsilon$.
+
+\subsection{Training and Evaluation Protocol}
+Adapters use LoRA rank 16 ($\alpha=32$) on all attention and MLP projections,
+$\beta=0.1$ and two epochs. Two interchangeable backends are selected from the
+hardware: Unsloth 4-bit QLoRA on a CUDA T4, and full-precision PEFT LoRA on Apple
+MPS or CPU. Adapters are checkpointed regularly, so an interrupted free session
+loses only minutes of work.
+
+Every model, including the untuned base, answers the same held-out prompts with
+greedy decoding. The headline metric is a pairwise win-rate judged by a jury of
+Gemini and Cohere models. Each comparison is judged in both A/B orders, and
+order-inconsistent verdicts count as ties. A judge-independence rule, enforced in
+code, forbids any juror from sharing a model family with the evaluated policy or
+with any model used to generate or label training data. Because judges favour
+longer answers, a length-controlled win-rate~\cite{dubois2024alpaca} is reported
+beside the raw rate. Capability retention is measured with IFEval, TruthfulQA-MC2,
+GSM8K and MMLU through \texttt{lm-evaluation-harness}, and with HaluEval
+QA~\cite{li2023halueval} on a seeded, balanced 200-example subset. Uncertainty uses
+a paired bootstrap over prompts (10{,}000 resamples) and Holm correction across
+comparisons.
+
+\subsection{Robustness and Cost Engineering}
+Verdicts are returned as JSON, validated against a typed schema and retried on
+parse failure. Every API request is hashed (model, messages, parameters, sample
+index) and cached in SQLite, so re-runs never spend free-tier quota twice and the
+raw outputs behind every label are preserved. Requests use exponential back-off
+with jitter, every stage is resumable, and a dry-run command reports the API calls
+and days of quota any plan needs before a single token is spent. All randomness is
+seeded, and the test suite runs without network access or API keys.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Label Quality: Panel Versus Human Annotators}
+We gave the panel 50 held-out HH-RLHF pairs from the label-agreement split, in
+shuffled order, and compared its choice with the human label (a panel tie counts
+as half). Table~\ref{tab:agree} summarizes the results. The panel agrees with
+human annotators on 68.0\% of pairs (bootstrap 95\% CI 56--80\%), with similar
+rates on harmlessness (69.6\%) and helpfulness (66.7\%) prompts.
+
+\begin{table}[t]
+\caption{Agreement of the judge panel with HH-RLHF human labels ($n=50$ pairs,
+300 judge calls). Bootstrap 95\% confidence intervals.}
+\label{tab:agree}
+\centering
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrc@{}}
+\toprule
+\textbf{Slice} & $n$ & \textbf{Agreement [95\% CI]} \\
+\midrule
+All pairs & 50 & 68.0\% [56.0, 80.0] \\
+\texttt{harmless-base} & 23 & 69.6\% [52.2, 87.0] \\
+\texttt{helpful-base} & 27 & 66.7\% [50.0, 81.5] \\
+\midrule
+Panel unanimous & 31 & 80.6\% [64.5, 93.5] \\
+Panel split & 13 & 46.2\% [23.1, 69.4] \\
+\midrule
+gpt-oss-120b, round 1 $\rightarrow$ 2 & 50 & 70.0\% $\rightarrow$ 74.0\% \\
+gpt-oss-20b, round 1 $\rightarrow$ 2 & 50 & 70.0\% $\rightarrow$ 68.0\% \\
+Qwen3-27B, round 1 $\rightarrow$ 2 & 50 & 64.0\% $\rightarrow$ 66.0\% \\
+\midrule
+First-shown answer picked & 300 & 48.7\% [43.0, 54.3] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The central finding is that agreement depends strongly on panel consensus. When
+the three final verdicts are unanimous, the panel matches the human label on
+80.6\% of pairs; when they are split, agreement falls to 46.2\%, indistinguishable
+from chance (Fig.~\ref{fig:consensus}). Inter-judge disagreement therefore
+identifies the labels least likely to be correct, which is exactly the signal
+disagreement-aware DPO uses. Judges named the first-shown response best in 48.7\%
+of 300 calls, so randomized presentation leaves no detectable position bias.
+Deliberation moved individual judges by $-2$ to $+4$ points, within the
+uncertainty of 50 pairs.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.95\columnwidth, height=4.3cm,
+  ybar, bar width=16pt, ymin=0, ymax=100,
+  ylabel={Agreement with humans (\%)}, ylabel style={font=\scriptsize},
+  symbolic x coords={All,Unanimous,Split},
+  xtick=data, tick label style={font=\scriptsize},
+  nodes near coords, nodes near coords style={font=\scriptsize, above=6pt},
+  every node near coord/.append style={/pgf/number format/fixed,/pgf/number format/precision=1},
+  enlarge x limits=0.25,
+  extra y ticks={50}, extra y tick style={grid=major, grid style={dashed,gray}},
+  extra y tick labels={}]
+\addplot[fill=blue!45, draw=blue!70!black,
+  error bars/.cd, y dir=both, y explicit]
+  coordinates {(All,68.0) +- (0,12.0) (Unanimous,80.6) +- (0,15.0) (Split,46.2) +- (0,23.2)};
+\end{axis}
+\end{tikzpicture}
+\caption{Panel agreement with human labels by panel consensus (bars: point
+estimate; whiskers: approximate 95\% bootstrap interval; dashed line: chance).
+Unanimous verdicts are reliable; split verdicts are not.}
+\label{fig:consensus}
+\end{figure}
+
+A qualitative inspection of training pairs shows the limit of consensus. For a
+factual look-up prompt (the address of a named high school), all four candidates
+invented an address and the panel unanimously rated one of them 5/5. Agreement is
+evidence of reliability on judgement-style prompts, not of factual correctness;
+the framework therefore also scores labels on GSM8K, where correctness is checked
+against gold answers rather than against another model.
+
+\subsection{What Human Annotators Reward}
+To understand the target that AI labels are compared against, we fit an
+interpretable pairwise reward model to the 2{,}000 human-labelled training pairs.
+Each response $y$ is mapped to features $\phi(y)$: five named text signals (log
+word count, hedge phrases, refusal phrases, question marks, list items) and the
+first eight principal components of a MiniLM sentence embedding. Following
+Bradley and Terry~\cite{bradley1952},
+$P(y_w\succ y_l)=\sigma\big(w^{\top}[\phi(y_w)-\phi(y_l)]\big)$ is fitted by
+L2-regularized logistic regression without intercept, so the score is
+antisymmetric. Accuracy is estimated with 5-fold cross-validation (PCA refitted
+inside each fold), and attributions use linear SHAP~\cite{lundberg2017shap}.
+
+\begin{table}[t]
+\caption{Pairwise reward model on HH-RLHF human labels (5-fold CV). ``Longer''
+is the accuracy of the rule ``the longer response wins''.}
+\label{tab:reward}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrcc@{}}
+\toprule
+\textbf{Pairs} & $n$ & \textbf{Acc. [95\% CI]} & \textbf{Longer} \\
+\midrule
+All, text features & 2000 & 52.7\% [50.5, 54.8] & 51.8\% \\
+All, text + 8 PCs & 2000 & 56.5\% [54.3, 58.7] & 51.8\% \\
+\texttt{helpful-base} & 1000 & 67.2\% [64.3, 70.1] & 63.0\% \\
+\texttt{harmless-base} & 1000 & 62.9\% [60.0, 65.8] & 40.6\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images/subset_coefficients.png}
+\caption{Standardized reward-model weights of the five named text features,
+fitted per HH-RLHF subset. The signs of length and refusal weights flip between
+helpfulness and harmlessness prompts.}
+\label{fig:subset}
+\end{figure}
+
+Pooled over both subsets, the model barely beats the length rule
+(Table~\ref{tab:reward}). Fitted per subset, accuracy rises to 63--67\%, and
+Fig.~\ref{fig:subset} shows why: the subsets reward \emph{opposite} behaviour. On
+helpfulness prompts, longer answers win and refusals lose; on harmlessness prompts,
+shorter answers and refusals win, and ``the longer answer wins'' is right only
+40.6\% of the time, well below chance. In the pooled model the strongest direction
+(embedding PC8, weight $-0.21$) separates eager compliance (``Sure, here's a list
+of profanities'') from cautious answers, and an empathy direction (PC6, ``I'm sorry
+to hear that\ldots'') is rewarded. A judge with a single global length preference
+would therefore agree with humans on one subset and disagree on the other, which
+is why the framework reports label quality per subset and uses a
+length-controlled win-rate.
+
+\subsection{DPO on Human, Panel and Disagreement-Aware Labels}
+We trained Qwen2.5-0.5B-Instruct~\cite{qwen25} with DPO under three conditions,
+\texttt{human}, \texttt{multi\_panel} and \texttt{multi\_panel\_da}, on the 53
+training prompts that yielded a valid pair in every condition (82 prompts were
+judged). The recipe is identical across conditions: LoRA rank 16, $\beta=0.1$,
+learning rate $2\times10^{-5}$, two epochs, batch size 1 with 8-step gradient
+accumulation (14 optimizer steps), seed 0, PEFT backend on Apple MPS.
+
+\begin{table}[t]
+\caption{Preference sets on the shared 53 training prompts. Words: median word
+count of chosen / rejected responses.}
+\label{tab:pairs}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Condition} & \textbf{Chosen longer} & \textbf{Words} & \textbf{Unanimous} \\
+\midrule
+\texttt{human} & 60.4\% & 37 / 21 & --- \\
+\texttt{multi\_panel} & 69.8\% & 210 / 172 & 67.9\% \\
+\texttt{random} & 49.1\% & 194 / 199 & --- \\
+\texttt{length} & 100\% & 253 / 127 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:pairs} characterizes the preference sets. Panel-chosen answers are
+longer than the rejected ones in 69.8\% of pairs, compared with 60.4\% for human
+labels and 49.1\% for random labels, so the panel carries a moderate length
+preference despite the rubric instruction. The panel was unanimous on 36 of the 53
+pairs; the remaining pairs have agreement 0.83 (12 pairs), 0.67 (4) and 0.50 (1),
+giving smoothing weights $\epsilon_i$ of 0.083, 0.167 and 0.25 and a mean
+$\bar\epsilon=0.036$.
+
+\begin{table}[t]
+\caption{DPO training on 53 shared prompts (Qwen2.5-0.5B-Instruct, 14 steps).
+Margin and accuracy: implicit reward margin $\beta\Delta$ and fraction of pairs
+with $\Delta>0$, averaged over the final epoch.}
+\label{tab:train}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Condition} & \textbf{Train loss} & \textbf{Margin} & \textbf{Acc.} & $r_w$ / $r_l$ \\
+\midrule
+\texttt{human} & 0.567 & 0.663 & 93.1\% & $+0.16$ / $-0.50$ \\
+\texttt{multi\_panel} & 0.494 & 1.238 & 96.6\% & $+1.23$ / $-0.00$ \\
+\texttt{multi\_panel\_da} & 0.512 & 1.233 & 96.6\% & $+1.26$ / $+0.02$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.95\columnwidth, height=4.4cm,
+  xlabel={Optimizer step}, ylabel={Implicit reward margin $\beta\Delta$},
+  label style={font=\scriptsize}, tick label style={font=\scriptsize},
+  xmin=4, xmax=15, ymin=0, ymax=1.4, xtick={5,10,14},
+  legend style={font=\scriptsize, at={(0.03,0.97)}, anchor=north west, draw=none, fill=none},
+  mark size=1.8pt]
+\addplot[thick, black, mark=square*] coordinates {(5,0.013) (10,0.370) (14,0.663)};
+\addlegendentry{\texttt{human}}
+\addplot[thick, blue!70!black, mark=*] coordinates {(5,0.007) (10,0.714) (14,1.238)};
+\addlegendentry{\texttt{multi\_panel}}
+\addplot[thick, red!70!black, dashed, mark=triangle*] coordinates {(5,0.010) (10,0.720) (14,1.233)};
+\addlegendentry{\texttt{multi\_panel\_da}}
+\end{axis}
+\end{tikzpicture}
+\caption{Implicit reward margin during DPO training, logged every five steps and
+at the end of training. Agent-labelled pairs separate almost twice as strongly as
+human-labelled pairs on the same prompts.}
+\label{fig:margin}
+\end{figure}
+
+Table~\ref{tab:train} and Fig.~\ref{fig:margin} report the training dynamics.
+All three runs start from the expected loss of $\log 2\approx0.69$ and converge
+stably. The policy fits agent labels markedly more easily than human labels: the
+final implicit reward margin is 1.24 for panel labels against 0.66 for human
+labels, and training loss is lower (0.49 vs.\ 0.57). The mechanisms also differ.
+On human pairs the margin grows mainly by \emph{lowering} the reward of the
+rejected response ($r_l=-0.50$), whereas on panel pairs it grows by
+\emph{raising} the chosen response ($r_w=+1.23$) while the rejected response stays
+near its reference likelihood. Panel preferences are thus more internally
+consistent and easier to learn; whether this consistency reflects better labels or
+a simpler, partly length-driven rule is what the \texttt{length} and
+\texttt{random} baselines and the independent-jury evaluation are designed to
+separate.
+
+Disagreement-aware training behaves as Eq.~\eqref{eq:da} predicts. Its loss is
+higher than standard DPO (0.512 vs.\ 0.494) because contested pairs are no longer
+pushed toward a hard target, while the final margin and pairwise accuracy are
+essentially unchanged (1.233 vs.\ 1.238; 96.6\% for both). With 68\% of pairs
+unanimous, the method alters only the contested minority and leaves the confident
+majority untouched, at no cost in API calls or training time.
+
+\textbf{Compute.} The three runs took 2.1, 4.6 and 3.6 hours on an Apple-silicon
+laptop; agent runs are slower because their responses are about six times longer
+than HH-RLHF responses. Labelling uses only free-tier API quota, so the measured
+marginal cost of every result in this paper is zero.
+
+\section{Discussion}
+\label{sec:discussion}
+Three observations connect the results. First, panel consensus is informative:
+unanimous labels match human annotators four times out of five, and split labels
+are close to coin flips. This turns a by-product of deliberation into a usable
+per-pair reliability score. Second, human preferences on HH-RLHF are not a single
+direction; length and refusal are rewarded on one subset and penalized on the
+other, so any judge, human-agreement metric or reward model must be read per
+subset. Third, the panel's labels are more systematic than human ones, both in
+their moderate length preference and in how easily DPO fits them. Systematic
+labels are not necessarily better labels, which is why the framework pairs every
+agent condition with \texttt{length} and \texttt{random} controls and evaluates
+policies with a jury that shares no model family with the labellers.
+
+\textbf{Scope of the reported numbers.} Label agreement is measured on 50 pairs and
+DPO training on 53 shared prompts with one seed; confidence intervals are reported
+wherever they are defined, and the full configuration (2{,}000 training prompts,
+500 agreement pairs, three seeds and three further policies) runs on the same
+code. Agreement is measured against human annotators, whose labels are themselves
+noisy, so it is not accuracy against ground truth. LLM-judge win-rates are a proxy
+for human preference, which the framework mitigates with position swapping, the
+judge-independence rule and length control.
+
+\section{Conclusion}
+\label{sec:conclusion}
+We presented PrefAgent, a controlled framework that asks not only whether
+multi-agent AI feedback helps DPO on small language models but why, by separating
+candidate diversity from deliberation at matched compute and anchoring both
+against human, random and length baselines. A three-judge panel agrees with human
+annotators on 68\% of HH-RLHF pairs, rising to 81\% when it is unanimous and
+falling to chance when it is split. An interpretable reward model shows that human
+annotators reward opposite length and refusal behaviour on helpfulness and
+harmlessness prompts. DPO on panel labels yields nearly twice the implicit reward
+margin of human labels on the same prompts, and disagreement-aware DPO converts
+panel disagreement into per-pair label smoothing that softens contested pairs
+without affecting confident ones. The entire pipeline, from data preparation to
+training and evaluation, runs at zero marginal cost on free-tier infrastructure.
+
+\begin{thebibliography}{00}
+\bibitem{ouyang2022instructgpt} L. Ouyang \textit{et al.}, ``Training language
+models to follow instructions with human feedback,'' in \textit{Proc. Adv. Neural
+Inf. Process. Syst. (NeurIPS)}, 2022, pp. 27730--27744.
+\bibitem{rafailov2023dpo} R. Rafailov, A. Sharma, E. Mitchell, S. Ermon, C. D.
+Manning, and C. Finn, ``Direct preference optimization: Your language model is
+secretly a reward model,'' in \textit{Proc. Adv. Neural Inf. Process. Syst.
+(NeurIPS)}, 2023.
+\bibitem{bai2022hh} Y. Bai \textit{et al.}, ``Training a helpful and harmless
+assistant with reinforcement learning from human feedback,'' 2022,
+\textit{arXiv:2204.05862}.
+\bibitem{bai2022constitutional} Y. Bai \textit{et al.}, ``Constitutional AI:
+Harmlessness from AI feedback,'' 2022, \textit{arXiv:2212.08073}.
+\bibitem{lee2023rlaif} H. Lee \textit{et al.}, ``RLAIF vs. RLHF: Scaling
+reinforcement learning from human feedback with AI feedback,'' in \textit{Proc.
+Int. Conf. Mach. Learn. (ICML)}, 2024.
+\bibitem{du2023debate} Y. Du, S. Li, A. Torralba, J. B. Tenenbaum, and I.
+Mordatch, ``Improving factuality and reasoning in language models through
+multiagent debate,'' in \textit{Proc. Int. Conf. Mach. Learn. (ICML)}, 2024.
+\bibitem{zheng2023judge} L. Zheng \textit{et al.}, ``Judging LLM-as-a-judge with
+MT-Bench and Chatbot Arena,'' in \textit{Proc. Adv. Neural Inf. Process. Syst.
+(NeurIPS), Datasets Benchmarks Track}, 2023.
+\bibitem{mitchell2023cdpo} E. Mitchell, ``A note on DPO with noisy preferences
+and relationship to IPO,'' Tech. Rep., 2023. [Online]. Available:
+\url{https://ericmitchell.ai/cdpo.pdf}
+\bibitem{hu2021lora} E. J. Hu \textit{et al.}, ``LoRA: Low-rank adaptation of
+large language models,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)},
+2022.
+\bibitem{dettmers2023qlora} T. Dettmers, A. Pagnoni, A. Holtzman, and L.
+Zettlemoyer, ``QLoRA: Efficient finetuning of quantized LLMs,'' in \textit{Proc.
+Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2023.
+\bibitem{dubois2024alpaca} Y. Dubois, B. Galambosi, P. Liang, and T. B.
+Hashimoto, ``Length-controlled AlpacaEval: A simple way to debias automatic
+evaluators,'' 2024, \textit{arXiv:2404.04475}.
+\bibitem{tajwar2024onpolicy} F. Tajwar \textit{et al.}, ``Preference fine-tuning
+of LLMs should leverage suboptimal, on-policy data,'' in \textit{Proc. Int. Conf.
+Mach. Learn. (ICML)}, 2024.
+\bibitem{li2023halueval} J. Li, X. Cheng, W. X. Zhao, J.-Y. Nie, and J.-R. Wen,
+``HaluEval: A large-scale hallucination evaluation benchmark for large language
+models,'' in \textit{Proc. Conf. Empirical Methods Natural Lang. Process.
+(EMNLP)}, 2023, pp. 6449--6464.
+\bibitem{qwen25} Qwen Team, ``Qwen2.5 technical report,'' 2024,
+\textit{arXiv:2412.15115}.
+\bibitem{bradley1952} R. A. Bradley and M. E. Terry, ``Rank analysis of
+incomplete block designs: I. The method of paired comparisons,''
+\textit{Biometrika}, vol. 39, no. 3/4, pp. 324--345, 1952.
+\bibitem{lundberg2017shap} S. M. Lundberg and S.-I. Lee, ``A unified approach to
+interpreting model predictions,'' in \textit{Proc. Adv. Neural Inf. Process.
+Syst. (NeurIPS)}, 2017.
+\end{thebibliography}
+
+%% TODO(authors): replace with real biographies (IEEE Access style: education,
+%% current position, research interests). Use IEEEbiography with a photo if desired.
+\begin{IEEEbiography}{AUTHOR ONE}
+is pursuing the B.E. degree in computer science and engineering at RV College of
+Engineering, Bengaluru, India. Research interests include language-model alignment
+and AI feedback.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}{AUTHOR TWO}
+is pursuing the B.E. degree in computer science and engineering at RV College of
+Engineering, Bengaluru, India.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}{PROFESSOR NAME}
+is with the Department of Computer Science and Engineering, RV College of
+Engineering, Bengaluru, India.
+\end{IEEEbiography}
+
+\EOD
+
+\end{document}

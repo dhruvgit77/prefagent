@@ -9,3 +9,6 @@ __pycache__/
 /cache/
 wandb/
 .DS_Store
+
+# design-gate scratch output
+.taste-skill/

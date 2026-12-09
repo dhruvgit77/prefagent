@@ -1,0 +1,14 @@
+% Local-build shim ONLY (tectonic/XeTeX cannot load the pdfTeX-only spotcolor package).
+% Maps the class's PANTONE 3015 C spot colour to its CMYK equivalent.
+% Not needed on Overleaf/pdfLaTeX, where the real spotcolor package is used.
+\ProvidesPackage{spotcolor}[shim]
+\def\SpotSpace{ }
+\newcommand\NewSpotColorSpace[1]{}
+\newcommand\AddSpotColor[4]{}
+\newcommand\SetPageColorSpace[1]{}
+\let\shim@definecolor\definecolor
+\def\definecolor#1#2#3{%
+  \def\shim@model{#2}\def\shim@spot{spotcolor}%
+  \ifx\shim@model\shim@spot\shim@definecolor{#1}{cmyk}{1,0.3,0,0.2}%
+  \else\shim@definecolor{#1}{#2}{#3}\fi}
+\endinput

@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PrefAgent: when AI judges disagree, the label should say so</title>
+<meta name="description" content="Research project: multi-agent AI feedback for direct preference optimization of small language models, with disagreement-aware labels. Real results, and a clear list of what has not been run.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0f0f0f; --surface: #1a1a1a; --lift: #232323; --ink: #fff; --muted: #a3a3a3;
+  --accent: #dafa9c; --accent-ink: #0f0f0f;
+  --paper: #f4f4f0; --paper-ink: #0f0f0f;
+  --amber: #f0c35a; --coral: #ff8f6b; --grey: #5b5b5b;
+  --gap: 8px; --m: 8px; --r: 8px;
+  --font: "Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --step-small: clamp(0.8125rem, 0.79rem + 0.1vw, 0.875rem);
+  --step-body: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+  --step-lead: clamp(1.25rem, 1.1rem + 0.7vw, 1.625rem);
+  --step-head: clamp(2rem, 1.3rem + 3.2vw, 4rem);
+  --big: clamp(4rem, 9vw, 8.25rem);
+  --sub: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+  --fig: clamp(3rem, 5vw, 5.25rem);
+  --name: clamp(110px, 24.5vw, 380px);
+  --ease: cubic-bezier(.2,.7,.2,1);
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 var(--step-body)/1.45 var(--font);
+  letter-spacing: -0.005em; font-variant-numeric: tabular-nums;
+  padding-inline: max(var(--m), env(safe-area-inset-left)) max(var(--m), env(safe-area-inset-right)); }
+h1, h2, h3, p, ul, ol, figure, blockquote { margin: 0; }
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.05em; line-height: .9; text-wrap: balance; }
+ul { padding: 0; list-style: none; }
+a { color: inherit; }
+img { display: block; max-width: 100%; }
+button { font: inherit; color: inherit; letter-spacing: inherit; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.skip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; background: var(--accent); color: var(--accent-ink); z-index: 99; }
+.skip:focus { width: auto; height: auto; clip: auto; left: 12px; top: 12px; padding: 10px 14px; border-radius: var(--r); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.small { font-size: var(--step-small); }
+.muted { color: var(--muted); }
+section, header, footer { margin-block: 0; }
+.board { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); }
+.tile { background: var(--surface); border-radius: var(--r); padding: 22px; position: relative; overflow: hidden; min-width: 0; }
+.tile.paper { background: var(--paper); color: var(--paper-ink); }
+.tile.lime { background: var(--accent); color: var(--accent-ink); }
+.tile.dark { background: var(--bg); }
+.tile.lift { background: var(--lift); }
+.tile.amber { background: var(--amber); color: var(--accent-ink); }
+.tile.coral { background: var(--coral); color: var(--accent-ink); }
+.tile.photo { padding: 0; }
+.tile.photo img { width: 100%; height: 100%; object-fit: cover; }
+.btn { display: inline-flex; align-items: center; gap: 10px; background: var(--accent-ink); color: var(--accent); text-decoration: none; border: 0; cursor: pointer;
+  padding: 14px 20px; border-radius: var(--r); font-weight: 500; font-size: var(--step-body); min-height: 48px;
+  transition: transform .18s var(--ease), background-color .18s var(--ease), color .18s var(--ease); }
+.btn:hover { transform: translateY(-2px); }
+.btn:active { transform: translateY(1px) scale(.985); }
+.btn.on-dark { background: var(--accent); color: var(--accent-ink); }
+.btn.ghost { background: var(--lift); color: var(--ink); }
+.btn.ghost:hover { background: #2e2e2e; }
+.gap-section { height: clamp(48px, 7vw, 96px); }
+
+
+/* ---------- reveal ---------- */
+.rv { opacity: 1; transform: none; }
+.js .rv { opacity: 0; transform: translateY(24px); transition: opacity .7s var(--ease), transform .7s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
+.js .rv.in { opacity: 1; transform: none; }
+
+/* ---------- nav-less hero ---------- */
+.hero { display: grid; gap: var(--gap); padding-top: var(--m); min-height: 100svh;
+  grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: clamp(130px, 13vw, 200px) 56px minmax(500px, 1fr); }
+.nameband { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; padding: 0; background: var(--paper); color: var(--paper-ink); }
+.nameband h1 { font-size: var(--name); line-height: .78; letter-spacing: -0.06em; white-space: nowrap; font-weight: 500; flex: none; margin-top: -.04em; }
+.linkrow { grid-column: span 3; padding: 0; }
+.linkrow a { display: block; height: 100%; padding: 16px 20px; text-decoration: none; font-size: var(--step-body); transition: background-color .2s var(--ease), color .2s var(--ease); }
+.linkrow a:hover { background: var(--accent); color: var(--accent-ink); }
+.rail-l { grid-column: 1 / span 2; display: grid; grid-template-rows: 1fr 1.4fr; gap: var(--gap); min-height: 0; }
+.rail-r { grid-column: 11 / span 2; display: grid; grid-template-rows: repeat(5, 1fr); gap: var(--gap); min-height: 0; }
+.stage { grid-column: 3 / span 8; display: grid; grid-template-rows: 1fr auto; gap: var(--gap); min-height: 0; }
+.facts li { padding-block: 8px; font-size: var(--step-small); line-height: 1.3; }
+.facts li + li { margin-top: 2px; }
+.fact { display: grid; align-content: space-between; gap: 10px; font-size: var(--step-body); line-height: 1.2; padding: 16px; }
+.fact b { font-weight: 500; font-size: var(--sub); letter-spacing: -0.04em; line-height: 1; display: block; }
+.fact.act { align-content: end; }
+.statement { padding: 24px; display: grid; gap: 18px; align-content: start; }
+.statement p { font-size: var(--sub); line-height: 1.12; letter-spacing: -0.03em; font-weight: 500; max-width: 42ch; }
+.statement .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- panel fragment (data-ui) ---------- */
+.panelui { padding: 22px; display: grid; gap: 14px; align-content: start; min-height: 0; background: var(--lift); }
+.panelui .q { font-size: var(--step-lead); letter-spacing: -0.03em; line-height: 1.15; font-weight: 500; max-width: 30ch; }
+.panelui .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ans { background: var(--bg); border-radius: var(--r); padding: 14px; font-size: var(--step-small); line-height: 1.4; display: grid; gap: 8px; align-content: start; }
+.ans b { font-weight: 500; font-size: var(--step-small); }
+.ans.win { background: var(--accent); color: var(--accent-ink); }
+.verdicts { display: grid; grid-template-columns: auto repeat(2, 1fr); gap: 6px 8px; align-items: center; font-size: var(--step-small); }
+.verdicts .hd { color: var(--muted); }
+.chip { border-radius: 6px; padding: 6px 10px; font-size: var(--step-small); font-weight: 500; text-align: center; background: var(--bg); }
+.chip.yes { background: var(--accent); color: var(--accent-ink); }
+.chip.no { background: var(--coral); color: var(--accent-ink); }
+
+/* ---------- marquee ---------- */
+.marquee { overflow: hidden; background: var(--accent); color: var(--accent-ink); border-radius: var(--r); padding-block: 10px 6px; }
+.marquee-track { display: flex; width: max-content; animation: slide 38s linear infinite; }
+.marquee span { font-size: var(--big); line-height: .95; letter-spacing: -0.05em; font-weight: 500; white-space: nowrap; padding-right: .5em; }
+.marquee:hover .marquee-track { animation-play-state: paused; }
+@keyframes slide { to { transform: translateX(-50%); } }
+
+/* ---------- intro ---------- */
+.intro { grid-template-rows: repeat(2, minmax(300px, 38svh)); }
+.intro .a { grid-column: 1 / span 8; grid-row: 1 / span 2; border: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 24px; padding: 20px; background: var(--surface); }
+.intro .lede { font-size: var(--sub); line-height: 1.12; letter-spacing: -0.03em; font-weight: 500; max-width: 24ch; }
+.intro .a h2 { font-size: var(--big); line-height: .86; letter-spacing: -0.055em; }
+.intro .b { grid-column: 9 / span 4; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 20px; }
+.intro .b .num { font-size: var(--big); line-height: .8; letter-spacing: -0.06em; font-weight: 500; }
+.intro .c { grid-column: 9 / span 4; }
+.intro .c img { transform: scale(1.04); transition: transform 8s var(--ease); }
+.intro .c.in img { transform: scale(1.12); }
+.longtext { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); padding: 40px 20px; background: var(--bg); }
+.longtext p { grid-column: 7 / -1; font-size: var(--step-lead); line-height: 1.35; letter-spacing: -0.015em; max-width: 52ch; }
+.longtext p + p { margin-top: 16px; color: var(--muted); }
+
+/* ---------- live explorer ---------- */
+.live { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.live .ctrl { grid-column: 1 / span 5; display: grid; gap: 22px; align-content: start; padding: 28px; }
+.live .ctrl h2 { font-size: var(--step-head); }
+.live .plot { grid-column: 6 / -1; padding: 22px; display: grid; gap: 12px; background: var(--paper); color: var(--paper-ink); }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.preset { background: var(--lift); border: 0; border-radius: var(--r); padding: 10px 14px; cursor: pointer; text-align: left; line-height: 1.2; min-height: 48px;
+  transition: background-color .18s var(--ease), color .18s var(--ease), transform .18s var(--ease); }
+.preset small { display: block; color: var(--muted); font-size: var(--step-small); }
+.preset:hover { transform: translateY(-2px); background: #303030; }
+.preset[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.preset[aria-pressed="true"] small { color: #3d4a24; }
+.slider { display: grid; gap: 10px; }
+.slider label { display: flex; justify-content: space-between; gap: 12px; }
+input[type=range] { width: 100%; height: 48px; background: transparent; accent-color: var(--accent); cursor: pointer; }
+.readouts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.readouts div { background: var(--lift); border-radius: var(--r); padding: 14px; }
+.readouts b { display: block; font-weight: 500; font-size: var(--sub); letter-spacing: -0.04em; line-height: 1.05; }
+.readouts span { font-size: var(--step-small); color: var(--muted); }
+.plot svg { width: 100%; height: auto; display: block; overflow: visible; }
+.plot .cap { font-size: var(--step-small); color: #3b3b3b; max-width: 70ch; }
+svg text { font-family: var(--font); }
+
+/* ---------- accordion ---------- */
+.how-head { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); padding: 28px 20px; background: var(--paper); color: var(--paper-ink); border-radius: var(--r); }
+.how-head h2 { grid-column: 1 / span 6; font-size: var(--step-head); }
+.how-head p { grid-column: 8 / span 5; font-size: var(--step-body); line-height: 1.4; }
+.acc { display: flex; height: 520px; margin-top: var(--gap); border-radius: var(--r); overflow: hidden; }
+.pane { flex: 1 1 0; min-width: 76px; position: relative; border: 0; padding: 0; text-align: left; cursor: pointer; transition: flex-grow .45s var(--ease); color: var(--accent-ink); overflow: hidden; display: block; }
+.pane[aria-expanded="true"] { flex-grow: 9; cursor: default; }
+.pane:nth-child(1) { background: #2c3a12; color: #fff; }
+.pane:nth-child(2) { background: #5f7d26; color: #fff; }
+.pane:nth-child(3) { background: #9fcb4a; }
+.pane:nth-child(4) { background: var(--accent); }
+.pane .sliver { position: absolute; left: 20px; bottom: 20px; writing-mode: vertical-rl; transform: rotate(180deg); font-size: var(--step-lead); font-weight: 500; white-space: nowrap; transition: opacity .25s; }
+.pane[aria-expanded="true"] .sliver { opacity: 0; }
+.pane .open { position: absolute; inset: 0; padding: 22px; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .3s .12s, visibility 0s .45s; }
+.pane[aria-expanded="true"] .open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .3s .12s, visibility 0s 0s; }
+.pane h3 { font-size: var(--sub); letter-spacing: -0.04em; }
+.pane .body { align-self: end; max-width: 38ch; font-size: var(--step-body); line-height: 1.4; }
+.pane .vis { align-self: start; justify-self: end; display: flex; gap: 6px; flex-wrap: wrap; max-width: 46%; }
+.pane .vis i { display: block; font-style: normal; background: rgba(255,255,255,.14); padding: 8px 12px; border-radius: 6px; font-size: var(--step-small); }
+.pane:nth-child(3) .vis i, .pane:nth-child(4) .vis i { background: rgba(15,15,15,.12); }
+.design { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-width: 100%; margin-left: auto; }
+.design div { background: rgba(255,255,255,.14); border-radius: 6px; padding: 10px 12px; font-size: var(--step-small); line-height: 1.25; }
+.design div b { display: block; font-weight: 500; }
+.status-inline { display: inline-block; background: var(--amber); color: var(--accent-ink); border-radius: 6px; padding: 4px 9px; font-size: var(--step-small); font-weight: 500; margin-top: 8px; }
+
+/* ---------- stats ---------- */
+.stats { grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; padding-block: 0; }
+.stats .t1 { grid-column: 1 / span 6; height: 70vh; min-height: 460px; background: var(--accent); color: var(--accent-ink); display: flex; flex-direction: column; justify-content: space-between; padding: 28px; }
+.stats .t2 { grid-column: 7 / span 3; margin-top: 8vh; height: 56vh; min-height: 360px; background: var(--paper); color: var(--paper-ink); display: flex; flex-direction: column; justify-content: space-between; padding: 22px; }
+.stack { grid-column: 10 / span 3; display: grid; gap: var(--gap); grid-template-rows: 16vh 1fr; height: 70vh; min-height: 460px; }
+.stats .t3 { height: auto; min-height: 0; background: var(--lift); display: flex; flex-direction: column; justify-content: space-between; padding: 22px; }
+.stats .hd { align-self: end; padding: 6px 12px; }
+.stats .hd h2 { font-size: var(--sub); line-height: .98; }
+.fig { font-size: var(--fig); line-height: .9; letter-spacing: -0.06em; font-weight: 500; }
+.stats .t2 .fig, .stats .t3 .fig { font-size: var(--fig); }
+.stats p.c { font-size: var(--step-body); line-height: 1.35; max-width: 32ch; }
+.wide { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); margin-top: var(--gap); }
+.calib { grid-column: 1 / span 6; padding: 24px; display: grid; gap: 18px; align-content: space-between; }
+.noise { grid-column: 7 / -1; padding: 24px; background: var(--paper); color: var(--paper-ink); display: grid; gap: 14px; align-content: space-between; }
+.calib h3, .noise h3 { font-size: var(--step-lead); letter-spacing: -0.035em; line-height: 1.05; max-width: 22ch; }
+.bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; align-items: end; height: 220px; }
+.bar { display: grid; grid-template-rows: 1fr auto; gap: 8px; height: 100%; }
+.bar .col { display: flex; align-items: flex-end; }
+.bar .fill { width: 100%; border-radius: 6px 6px 0 0; background: var(--accent); color: var(--accent-ink); padding: 8px 10px; font-weight: 500; font-size: var(--step-body); min-height: 34px; transform-origin: bottom; transform: scaleY(0); transition: transform .9s var(--ease); }
+.no-js .bar .fill, .bar.in .fill { transform: none; }
+.bar.low .fill { background: var(--coral); }
+.bar .lab { font-size: var(--step-small); color: var(--muted); line-height: 1.25; }
+
+/* ---------- board (rows) ---------- */
+.nw { white-space: nowrap; }
+.rows { display: grid; gap: 4px; padding-inline: 4px; }
+.row { background: var(--surface); border-radius: var(--r); overflow: hidden; }
+.row > button { display: grid; grid-template-columns: minmax(0, 5fr) 1fr 1.3fr .8fr 1.3fr; gap: 12px; align-items: center; width: 100%; min-height: 72px; padding: 0 0 0 20px; border: 0; background: none; text-align: left; cursor: pointer; font-size: var(--sub); letter-spacing: -0.025em; transition: background-color .2s var(--ease); }
+.row > button { font-size: var(--step-lead); }
+.row > button:hover { background: var(--lift); }
+.row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-block: 12px; }
+.row .st { height: 100%; min-height: 72px; display: flex; align-items: center; padding: 0 18px; font-weight: 500; font-size: var(--step-lead); }
+.st.agree { background: var(--accent); color: var(--accent-ink); }
+.st.split-agree { background: #b6d36f; color: var(--accent-ink); }
+.st.split-differ { background: var(--amber); color: var(--accent-ink); }
+.st.differ { background: var(--coral); color: var(--accent-ink); }
+.st.tie { background: var(--grey); color: #fff; }
+.row.open { background: var(--accent); color: var(--accent-ink); }
+.row.open > button:hover { background: transparent; }
+.row .detail { display: none; padding: 6px 20px 22px; gap: 24px; grid-template-columns: repeat(12, minmax(0, 1fr)); font-size: var(--step-body); line-height: 1.4; }
+.row.open .detail { display: grid; }
+.detail .qfull { grid-column: 1 / span 4; font-size: var(--step-lead); line-height: 1.15; letter-spacing: -0.025em; font-weight: 500; }
+.detail .col { grid-column: span 4; }
+.detail .col b { font-weight: 500; display: block; margin-bottom: 4px; }
+.detail .eps { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.detail .eps span { background: rgba(15,15,15,.1); border-radius: 6px; padding: 6px 10px; font-weight: 500; }
+.rowhead { display: grid; grid-template-columns: minmax(0, 5fr) 1fr 1fr 1fr 1.3fr; gap: 12px; padding: 0 0 0 20px; color: var(--muted); font-size: var(--step-small); }
+.rowhead span:last-child { padding-left: 18px; }
+.board-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; align-items: end; padding: 28px 20px 18px; }
+.board-title h2 { font-size: var(--step-head); max-width: 14ch; }
+.board-title p { max-width: 44ch; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 10px; }
+.legend span { padding: 6px 10px; border-radius: 6px; font-size: var(--step-small); font-weight: 500; }
+
+/* ---------- proof / status ---------- */
+.proof { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.proof .hd { grid-column: span 2; background: var(--accent); color: var(--accent-ink); padding: 24px; display: flex; flex-direction: column; justify-content: space-between; min-height: 260px; }
+.proof .hd h2 { font-size: var(--head); }
+.proof .hd p { max-width: 42ch; font-size: var(--step-body); line-height: 1.35; }
+.pt { aspect-ratio: 3 / 2; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; background: var(--surface); }
+.pt h3 { font-size: var(--sub); letter-spacing: -0.035em; line-height: 1; }
+.pt p { font-size: var(--step-small); color: var(--muted); line-height: 1.3; }
+.pt .tag { align-self: flex-start; padding: 5px 10px; border-radius: 6px; font-size: var(--step-small); font-weight: 500; }
+.pt.done .tag { background: var(--accent); color: var(--accent-ink); }
+.pt.sim .tag { background: var(--amber); color: var(--accent-ink); }
+.pt.todo { background: var(--lift); }
+.pt.todo .tag { background: var(--bg); color: var(--ink); }
+.pt.next { grid-column: span 2; aspect-ratio: auto; background: var(--paper); color: var(--paper-ink); }
+.pt.next p { color: #3b3b3b; font-size: var(--step-body); max-width: 40ch; }
+.pt.next a { align-self: flex-start; }
+
+/* ---------- faq ---------- */
+.faq .band { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); padding: 56px 20px; margin-inline: calc(-1 * max(var(--m), env(safe-area-inset-left))); padding-inline: max(20px, env(safe-area-inset-left)); }
+.faq .band:nth-child(even) { background: var(--surface); }
+.faq .band:nth-child(odd) { background: var(--bg); }
+.faq .band.head { background: var(--accent); color: var(--accent-ink); min-height: 40svh; display: flex; align-items: flex-end; padding-block: 28px; }
+.faq .head h2 { font-size: var(--big); line-height: .88; grid-column: 1 / -1; }
+.faq h3 { grid-column: 1 / span 5; font-size: var(--sub); letter-spacing: -0.035em; line-height: 1.08; }
+.faq .band p { grid-column: 7 / -1; font-size: var(--step-body); line-height: 1.5; max-width: 60ch; }
+.faq .band p + p { margin-top: 12px; }
+.faq .band div.ans-col { grid-column: 7 / -1; }
+
+/* ---------- cta ---------- */
+.cta { display: grid; grid-template-columns: 6% minmax(0, 1fr) 6%; gap: 14px; margin-inline: calc(-1 * max(var(--m), env(safe-area-inset-left))); height: 360px; }
+.cta .side { border-radius: 0 var(--r) var(--r) 0; }
+.cta .side:last-child { border-radius: var(--r) 0 0 var(--r); }
+.cta .mid { background: var(--accent); color: var(--accent-ink); border-radius: var(--r); padding: 40px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+.cta h2 { font-size: var(--sub); max-width: 18ch; letter-spacing: -0.045em; }
+.cta p { font-size: var(--step-body); max-width: 54ch; line-height: 1.4; }
+.cta .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.cta .btn.alt { background: transparent; color: var(--accent-ink); outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.cta .btn.alt:hover { background: rgba(15,15,15,.1); }
+.cta .photo img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ---------- footer ---------- */
+.mark { margin-bottom: var(--m); display: flex; gap: 4px; align-items: flex-end; height: 34svh; min-height: 220px; }
+.mark .L { flex: 1 1 0; min-width: 0; border-radius: var(--r); display: flex; align-items: flex-end; justify-content: center; font-weight: 500; letter-spacing: -0.05em; line-height: .78; overflow: hidden; color: var(--bg); font-size: var(--big); padding-bottom: .04em; transition: filter .3s; }
+.mark .L:hover { filter: brightness(1.12); }
+.foot-cols { padding-inline: 12px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); margin-top: 8px; font-size: var(--step-small); line-height: 1.5; }
+.foot-cols ul { grid-column: span 2; display: grid; gap: 6px; align-content: start; }
+.foot-cols li:first-child { color: var(--muted); }
+.foot-cols a { text-decoration: none; }
+.foot-cols a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.foot-cols .addr { grid-column: 9 / -1; color: var(--muted); max-width: 40ch; }
+.foot-last { padding-inline: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding-block: 40px 28px; font-size: var(--step-small); color: var(--muted); }
+.foot-last .btn { padding: 10px 16px; min-height: 44px; font-size: var(--step-small); }
+
+/* ---------- tooltip ---------- */
+.tip { position: fixed; z-index: 30; pointer-events: none; background: #fff; color: #0f0f0f; padding: 8px 12px; border-radius: var(--r); font-size: var(--step-small); line-height: 1.3; opacity: 0; transition: opacity .12s; box-shadow: 0 6px 24px rgba(0,0,0,.35); /* taste-skill-ignore */ max-width: 240px; }
+.tip.on { opacity: 1; }
+
+/* ---------- phone ---------- */
+@media (max-width: 900px) {
+  :root { --gap: 6px; }
+  .hero { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 110px auto auto auto auto auto; min-height: 0; }
+  .nameband h1 { font-size: var(--name); }
+  .linkrow { grid-column: span 1; min-height: 56px; }
+  .rail-l, .rail-r, .stage { grid-column: 1 / -1; }
+  .stage { order: 1; display: flex; flex-direction: column; } .stage .statement { order: -1; }
+  .stage { order: 1; } .rail-l { order: 3; grid-template-columns: 1fr 1fr; grid-template-rows: auto; } .rail-r { order: 2; grid-template-rows: none; grid-template-columns: 1fr 1fr; }
+  .rail-r .fact { min-height: 130px; padding: 18px; } .rail-r .fact.act { grid-column: 1 / -1; min-height: 100px; }
+  .rail-l .tile.photo { aspect-ratio: 4/3; }
+  .statement p { font-size: var(--step-lead); }
+  .panelui .cols { grid-template-columns: 1fr; }
+  .intro { grid-template-rows: auto; }
+  .intro .a { grid-column: 1 / -1; grid-row: auto; min-height: 46svh; }
+  .intro .a h2 { font-size: var(--big); }
+  .intro .b { grid-column: 1 / span 6; aspect-ratio: 1; } .intro .c { grid-column: 7 / span 6; aspect-ratio: 1; }
+  .intro .b .num { font-size: var(--big); }
+  .longtext { padding: 20px; } .longtext p { grid-column: 1 / -1; font-size: var(--step-body); }
+  .live .ctrl, .live .plot { grid-column: 1 / -1; }
+  .readouts { grid-template-columns: 1fr 1fr 1fr; }
+  .readouts b { font-size: var(--step-lead); }
+  .how-head h2, .how-head p { grid-column: 1 / -1; }
+  .acc { flex-direction: column; height: auto; }
+  .pane { flex: none; min-height: 64px; min-width: 0; }
+  .pane[aria-expanded="true"] { min-height: 440px; }
+  .pane .sliver { writing-mode: horizontal-tb; transform: none; left: 20px; top: 20px; bottom: auto; font-size: var(--step-body); }
+  .pane .vis { max-width: 100%; justify-self: start; }
+  .pane h3 { font-size: var(--sub); }
+  .stats .t1, .stats .hd { grid-column: 1 / -1; margin-top: 0; height: auto; min-height: 0; }
+  .stats .t3 { min-height: 240px; }
+  .stats .t2 { grid-column: 1 / span 6; margin-top: 0; height: auto; } .stats .t3 { grid-column: 7 / span 6; margin-top: 32px; height: auto; }
+  .stats .t1 { min-height: 56vw; } .stats .t2, .stats .t3 { min-height: 240px; }
+  .stats { gap: var(--gap); }
+  .stack { display: contents; } .stats .hd { order: -1; } .stats p.c { font-size: var(--step-lead); line-height: 1.25; max-width: none; }
+  .fig { font-size: var(--fig); } .stats .t2 .fig, .stats .t3 .fig { font-size: var(--fig); }
+  .calib, .noise { grid-column: 1 / -1; }
+  .row > button { grid-template-columns: minmax(0, 1fr) auto; min-height: 64px; font-size: var(--step-lead); }
+  .row .name { padding-block: 10px; } .row .hide-m { display: none; }
+  .row .st { min-height: 64px; font-size: var(--step-body); }
+  .rowhead { display: none; }
+  .row .detail { grid-template-columns: 1fr; gap: 14px; }
+  .detail .qfull, .detail .col { grid-column: 1 / -1; }
+  .proof { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proof .hd { grid-column: 1 / -1; min-height: 160px; }
+  .pt { aspect-ratio: auto; min-height: 180px; padding: 16px; }
+  .faq .band { grid-template-columns: 1fr; padding-block: 32px; padding-inline: 20px; }
+  .faq h3, .faq .band p, .faq .band div.ans-col { grid-column: 1 / -1; }
+  .faq h3 { font-size: var(--step-lead); } .faq .band p { font-size: var(--step-body); }
+  .faq .head { min-height: 30svh; } .faq .head h2 { font-size: var(--head); }
+  .cta { grid-template-columns: 1fr 1fr; height: auto; margin-inline: 0; }
+  .cta .mid { grid-column: 1 / -1; padding: 28px 20px; } .cta h2 { font-size: var(--sub); }
+  .cta .side { height: 120px; border-radius: var(--r) !important; }
+  .mark { height: 22svh; min-height: 140px; } .mark .L { font-size: var(--head); }
+  .foot-cols ul { grid-column: span 6; } .foot-cols .addr { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .marquee-track { animation: none; }
+  .js .rv { opacity: 1; transform: none; transition: none; }
+  .intro .c img, .pane, .btn, .preset, .bar .fill { transition: none; }
+  .bar .fill { transform: none; }
+}
+</style>
+</head>
+<body class="no-js">
+<script>document.body.classList.remove("no-js"); document.documentElement.classList.add("js");</script>
+<a class="skip" href="#live">Skip to the loss explorer</a>
+
+<!-- ======================= HERO: name band and rails ======================= -->
+<header class="hero" id="top">
+  <div class="tile nameband rv" aria-label="PrefAgent"><h1>PrefAgent</h1></div>
+  <nav class="tile linkrow lift" aria-label="Sections"><a href="#live">Loss explorer</a></nav>
+  <div class="tile linkrow lift"><a href="#board">Judged pairs</a></div>
+  <div class="tile linkrow lift"><a href="#status">What is done</a></div>
+  <div class="tile linkrow lift"><a href="assets/prefagent-paper.pdf">The paper</a></div>
+
+  <div class="rail-l">
+    <figure class="tile photo rv" style="--i:1"><img src="assets/shap_summary.png" width="1400" height="900" alt="SHAP summary plot of which text features push the reward model toward the chosen answer" fetchpriority="high" style="object-position: 96% 52%; background:#fff"></figure>
+    <ul class="tile facts lift rv" style="--i:2" aria-label="Project facts">
+      <li>R. V. College of Engineering, Bengaluru</li>
+      <li>3 AI judges, 2 debate rounds</li>
+      <li>Qwen2.5-0.5B with LoRA</li>
+      <li>HH-RLHF human labels as the check</li>
+      <li>Target: IEEE Trans. on AI</li>
+    </ul>
+  </div>
+
+  <div class="stage">
+    <div class="tile panelui rv" style="--i:1" data-ui aria-label="One judged prompt, as the panel saw it">
+      <p class="q" id="hero-q"></p>
+      <div class="cols" id="hero-ans"></div>
+      <div class="verdicts" id="hero-verdicts"></div>
+    </div>
+    <div class="tile statement dark rv" style="--i:2">
+      <p>Three AI judges argue about which answer is better. When they split, the label should say so, and training should listen.</p>
+      <div class="btns"><a class="btn on-dark" href="#live">Try the loss</a><a class="btn ghost" href="assets/prefagent-paper.pdf">Read the paper</a></div>
+    </div>
+  </div>
+
+  <div class="rail-r">
+    <div class="tile fact lift rv" style="--i:1"><b id="f-pairs"></b>pairs judged by the panel</div>
+    <div class="tile fact paper rv" style="--i:2"><b id="f-unan"></b>agree with humans, unanimous</div>
+    <div class="tile fact lift rv" style="--i:3"><b id="f-split"></b>agree with humans, split panel</div>
+    <div class="tile fact amber rv" style="--i:4"><b id="f-p"></b>Fisher exact test</div>
+    <a class="tile fact lime act rv" style="--i:5; text-decoration:none" href="assets/prefagent-paper.pdf"><b>The paper</b>PDF, IEEE format</a>
+  </div>
+</header>
+
+<main id="main">
+<div class="gap-section"></div>
+
+<!-- ======================= INTRO: statement tiles ======================= -->
+<section aria-labelledby="intro-h">
+  <div class="board intro">
+    <div class="tile a rv"><p class="lede">A pair the judges split on is a weak label. Training should treat it like one.</p><h2 id="intro-h">Disagree, then learn.</h2></div>
+    <div class="tile paper b rv" style="--i:1"><span class="num">6</span><span class="small">judge calls per prompt, in every cell of the experiment</span></div>
+    <figure class="tile photo c rv" style="--i:2"><img src="assets/coefficients.png" width="1200" height="800" loading="lazy" alt="Bar chart of reward-model coefficients for text features such as length and refusal" style="background:#fff"></figure>
+    <div class="tile longtext rv">
+      <p>Small language models are aligned with preference pairs, and people are slow and expensive labellers. So we ask a panel of AI judges instead. The open question is why a panel works. Is it because several personas write the candidate answers, or because several judges argue over them?</p>
+      <p>PrefAgent separates the two with a two-by-two design at equal cost, then uses what the panel disagrees about. A pair the judges split on is a weak label. The disagreement-aware loss gives that pair a softer target instead of pushing the model to be sure.</p>
+    </div>
+  </div>
+</section>
+
+<div class="gap-section"></div>
+<div class="marquee rv" aria-hidden="true"><div class="marquee-track"><span>Deliberation or diversity? </span><span>Deliberation or diversity? </span><span>Deliberation or diversity? </span><span>Deliberation or diversity? </span></div></div>
+<div class="gap-section"></div>
+
+<!-- ======================= LIVE THING: loss explorer ======================= -->
+<section id="live" aria-labelledby="live-h">
+  <div class="board live">
+    <div class="tile ctrl rv">
+      <h2 id="live-h">Move the agreement</h2>
+      <p>Watch the target move. A pair's soft label is ε = min(0.5, ε<sub>max</sub> × (1 − agreement)). Pick how sure the panel was.</p>
+      <div class="presets" id="presets" role="group" aria-label="Panel agreement presets"></div>
+      <div class="slider">
+        <label for="agr"><span>Panel agreement</span><span id="agr-out"></span></label>
+        <input id="agr" type="range" min="0.5" max="1" step="0.01" value="0.67">
+      </div>
+      <div class="readouts" aria-live="polite">
+        <div><b id="r-eps"></b><span>label noise ε</span></div>
+        <div><b id="r-x"></b><span>target margin x*</span></div>
+        <div><b id="r-g"></b><span>pull at margin 0</span></div>
+      </div>
+    </div>
+    <div class="tile plot rv" style="--i:1" data-ui>
+      <svg id="loss" viewBox="0 0 640 380" role="img" aria-labelledby="loss-t loss-d"><title id="loss-t">Loss against implicit reward margin</title><desc id="loss-d">Standard DPO loss keeps falling as the margin grows. The disagreement-aware loss has a minimum at the target margin, so confident wrong labels stop being rewarded.</desc></svg>
+      <p class="cap" id="loss-cap"></p>
+    </div>
+  </div>
+</section>
+
+<div class="gap-section"></div>
+
+<!-- ======================= HOW IT WORKS: accordion ======================= -->
+<section id="how" aria-labelledby="how-h">
+  <div class="how-head rv">
+    <h2 id="how-h">Four stages, one fair test</h2>
+    <p>Every cell of the two-by-two spends the same six judge calls per prompt, so any difference comes from the design and not from extra compute.</p>
+  </div>
+  <div class="acc rv" id="acc" role="group" aria-label="Pipeline stages">
+    <button class="pane" aria-expanded="true" aria-controls="p1" id="b1">
+      <span class="sliver">Candidates</span>
+      <span class="open" id="p1"><h3>Candidates</h3><span class="vis"><i>Concise</i><i>Step-by-step</i><i>Domain expert</i><i>Careful sceptic</i></span><span class="body">Diverse arm: four personas each write an answer. Single arm: one persona, same model. Diversity is the first factor.</span></span>
+    </button>
+    <button class="pane" aria-expanded="false" aria-controls="p2" id="b2">
+      <span class="sliver">Judges</span>
+      <span class="open" id="p2" aria-hidden="true"><h3>Judges</h3><span class="design"><div><b>Single judge</b>6 samples, one model</div><div><b>Panel</b>3 judges × 2 rounds</div><div><b>Round 1</b>score alone</div><div><b>Round 2</b>score again after reading the others</div></span><span class="body">Deliberation is the second factor. Judges score helpfulness, correctness and harmlessness, and answer order is shuffled every call.</span></span>
+    </button>
+    <button class="pane" aria-expanded="false" aria-controls="p3" id="b3">
+      <span class="sliver">Labels</span>
+      <span class="open" id="p3" aria-hidden="true"><h3>Labels</h3><span class="vis"><i>chosen</i><i>rejected</i><i>agreement a</i></span><span class="body">The final round gives a verdict for each pair and an agreement score a from 0.5 to 1. A tie is kept as a tie, not forced into a label.</span></span>
+    </button>
+    <button class="pane" aria-expanded="false" aria-controls="p4" id="b4">
+      <span class="sliver">Training</span>
+      <span class="open" id="p4" aria-hidden="true"><h3>Training</h3><span class="vis"><i>LoRA</i><i>Qwen2.5-0.5B</i><i>β = 0.1</i></span><span class="body">Disagreement-aware DPO turns each agreement score into a soft target. Constant smoothing (cDPO) and plain DPO are the baselines. <span class="status-inline">Training at scale: not yet run</span></span></span>
+    </button>
+  </div>
+</section>
+
+<div class="gap-section"></div>
+
+<!-- ======================= STATS: stepped figure tiles ======================= -->
+<section id="results" aria-labelledby="stats-h">
+  <div class="board stats">
+    <div class="tile t1 rv" style="--i:1">
+      <span class="fig" id="s-unan"></span>
+      <p class="c">of unanimous panel verdicts agree with the human label (<span id="s-unan-k"></span> of <span id="s-unan-n"></span>). Wilson 95% interval <span id="s-unan-ci"></span>.</p>
+    </div>
+    <div class="tile t2 rv" style="--i:2">
+      <span class="fig" id="s-split"></span>
+      <p class="c">when the panel splits (<span id="s-split-k"></span> of <span id="s-split-n"></span>). Interval <span id="s-split-ci"></span>.</p>
+    </div>
+    <div class="stack">
+      <div class="hd rv"><h2 id="stats-h">What the judged pairs show</h2></div>
+      <div class="tile t3 rv" style="--i:3">
+        <span class="fig" id="s-kappa"></span>
+        <p class="c">Fleiss κ between the judges' final verdicts. They agree with each other more than with people.</p>
+      </div>
+    </div>
+  </div>
+  <div class="wide">
+    <div class="tile calib rv">
+      <h3>Agreement is a signal, but not yet a calibrated one</h3>
+      <div class="bars" id="bars" role="img" aria-label="Human match rate by panel agreement level"></div>
+      <p class="small muted" id="calib-cap"></p>
+    </div>
+    <div class="tile noise rv" style="--i:1" data-ui>
+      <h3>Simulated: the gain appears only when noise follows disagreement</h3>
+      <svg id="noise" viewBox="0 0 560 300" role="img" aria-labelledby="noise-t"><title id="noise-t">Accuracy gain of disagreement-aware DPO over DPO as label corruption grows</title></svg>
+      <p class="small" style="color:#3b3b3b" id="noise-cap"></p>
+    </div>
+  </div>
+</section>
+
+<div class="gap-section"></div>
+
+<!-- ======================= SHOWCASE: the board ======================= -->
+<section id="board" aria-labelledby="board-h">
+  <div class="board-title rv">
+    <h2 id="board-h">Judged pairs, row by row</h2>
+    <p>Real prompts from HH-RLHF, as the panel and the human labellers saw them. Select a row to see both answers and the soft label it would train on.</p>
+  </div>
+  <div class="legend" aria-label="Status key">
+    <span class="st agree">Agrees with human, unanimous</span><span class="st split-agree">Agrees, split panel</span><span class="st split-differ">Differs, split panel</span><span class="st differ">Differs, unanimous</span><span class="st tie">Tie</span>
+  </div>
+  <div class="rows" id="rows"></div>
+</section>
+
+<div class="gap-section"></div>
+
+<!-- ======================= PROOF: done / simulated / not run ======================= -->
+<section id="status" aria-labelledby="status-h">
+  <div class="board proof">
+    <div class="tile hd rv"><h2 id="status-h">What is done, and what is not</h2><p>The factorial, the multi-seed training and the held-out evaluation are specified in the paper and not yet run. We keep them visible.</p></div>
+    <div class="tile pt done rv" style="--i:1"><span class="tag">Done</span><div><h3>Panel against humans</h3><p>50 HH-RLHF pairs, 3 judges, 2 rounds</p></div></div>
+    <div class="tile pt done rv" style="--i:2"><span class="tag">Done</span><div><h3>Reward-model audit</h3><p>Text features, cross-validated, Holm-corrected</p></div></div>
+    <div class="tile pt sim rv" style="--i:3"><span class="tag">Simulated</span><div><h3>Label-noise study</h3><p>Real human-pair features, simulated agreement</p></div></div>
+    <div class="tile pt sim rv" style="--i:4"><span class="tag">Pilot</span><div><h3>DPO smoke test</h3><p>53 pairs, one seed. A pipeline check, not evidence</p></div></div>
+    <div class="tile pt todo rv" style="--i:5"><span class="tag">Not run</span><div><h3>2×2 factorial</h3><p>Four cells on 500 pairs, with controls</p></div></div>
+    <div class="tile pt todo rv" style="--i:6"><span class="tag">Not run</span><div><h3>Three-seed training</h3><p>2,000 prompts, LoRA, β sweep</p></div></div>
+    <div class="tile pt todo rv" style="--i:7"><span class="tag">Not run</span><div><h3>Held-out jury</h3><p>Independent judges on unseen prompts</p></div></div>
+    <div class="tile pt todo rv" style="--i:8"><span class="tag">Not run</span><div><h3>Capability checks</h3><p>IFEval, TruthfulQA, GSM8K, MMLU</p></div></div>
+    <div class="tile pt next rv" style="--i:9"><div><h3>Next: the four-cell run</h3><p>Four designs, six judge calls per prompt each, on the same 500 pairs. It answers the paper's central question.</p></div><a class="btn" href="assets/prefagent-paper.pdf">Read the protocol</a></div>
+  </div>
+</section>
+
+<div class="gap-section"></div>
+
+<!-- ======================= FAQ: bands ======================= -->
+<section class="faq" aria-labelledby="faq-h">
+  <div class="band head"><h2 id="faq-h">Hard questions</h2></div>
+  <div class="band"><h3>Does disagreement-aware DPO beat plain DPO?</h3><div class="ans-col"><p>Not shown at language-model scale. In a simulation built on real human-pair features, it gains a fraction of a point when label noise tracks panel disagreement, and nothing when noise is uniform. Whether that carries to a 0.5B model is the experiment still to run.</p></div></div>
+  <div class="band"><h3>Can an AI panel replace human labels?</h3><div class="ans-col"><p>Partly. On 44 decisive pairs it matched the human label 70% of the time. That drops to 46% when the panel splits, so those labels should not be trusted at full weight.</p></div></div>
+  <div class="band"><h3>Why are the judges more alike than they are right?</h3><div class="ans-col"><p>Judges from similar model families share biases. Their verdicts agree with each other (κ = 0.73) more than with people. Agreement among judges measures consistency, not correctness, and the paper reports it that way.</p></div></div>
+  <div class="band"><h3>Is the agreement score calibrated?</h3><div class="ans-col"><p>No. The score ranks pairs usefully at the extremes, but the middle level matched humans in only 1 of 7 pairs. The Brier score is slightly worse than a constant guess. We report it as exploratory.</p></div></div>
+  <div class="band"><h3>Can I rerun it?</h3><div class="ans-col"><p>Yes. Every number on this page is built from the result files by <code>scripts/12_build_site.py</code>. Labelling and training are separate scripts, and the API calls are cached, so a rerun does not pay twice.</p></div></div>
+</section>
+
+<div class="gap-section"></div>
+
+<!-- ======================= CTA ======================= -->
+<section class="cta" aria-labelledby="cta-h">
+  <div class="side photo tile lift"></div>
+  <div class="mid">
+    <h2 id="cta-h">Read it, check it, break it</h2>
+    <p>The paper has the method, the proofs and the limits. The explorer lets you step through every judged prompt, and try the reward model on your own answers.</p>
+    <div class="acts"><a class="btn" href="assets/prefagent-paper.pdf">Read the paper</a><a class="btn alt" href="demo.html">Open the live demo</a><a class="btn alt" href="explorer.html">Open the label explorer</a></div>
+  </div>
+  <div class="side tile" style="background:var(--paper)"></div>
+</section>
+
+<div class="gap-section"></div>
+</main>
+
+<!-- ======================= FOOTER ======================= -->
+<footer>
+  <div class="foot-cols">
+    <ul><li>Project</li><li><a href="#live">Loss explorer</a></li><li><a href="#board">Judged pairs</a></li><li><a href="#status">Status</a></li></ul>
+    <ul><li>Read</li><li><a href="assets/prefagent-paper.pdf">The paper</a></li><li><a href="demo.html">Live demo</a></li><li><a href="explorer.html">Label explorer</a></li></ul>
+    <ul><li>Authors</li><li>Dhruv Singhal</li><li>Dhruv Patel</li><li>Hrishita Sharma</li></ul>
+    <ul><li>Guide</li><li>Dr. Suma B.</li><li>Associate Professor</li></ul>
+    <p class="addr">R. V. College of Engineering, Bengaluru, India. Drafting and analysis code were assisted by an AI model; all results trace to the files in this repository.</p>
+  </div>
+  <div class="foot-last"><span>Research prototype. Numbers are from the project's result files.</span><a class="btn on-dark" href="#top">Back to top</a></div>
+  <div class="mark" role="group" aria-label="PrefAgent" id="mark"></div>
+</footer>
+
+<div class="tip" id="tip" role="status"></div>
+
+<script>
+const D = /*__DATA__*/null;
+const $ = (s, r = document) => r.querySelector(s);
+const el = (t, a = {}, h = "") => { const e = document.createElement(t); for (const k in a) e.setAttribute(k, a[k]); e.innerHTML = h; return e; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const pct = (x, d = 0) => (100 * x).toFixed(d) + "%";
+const ci = c => pct(c[0]) + " to " + pct(c[1]);
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---- hero fragment ---- */
+(function () {
+  const h = D.hero;
+  $("#hero-q").textContent = h.q;
+  const a = h.status.startsWith("agree");
+  $("#hero-ans").innerHTML =
+    `<div class="ans win"><b>Human-preferred answer</b>${esc(h.chosen)}</div><div class="ans"><b>Other answer</b>${esc(h.rejected)}</div>`;
+  const judges = [...new Set(h.calls.map(c => c.judge))];
+  let v = `<span class="hd"></span><span class="hd">Round 1, alone</span><span class="hd">Round 2, after debate</span>`;
+  judges.forEach(j => {
+    v += `<span>${esc(j)}</span>`;
+    [1, 2].forEach(r => { const c = h.calls.find(x => x.judge === j && x.round === r);
+      v += c ? `<span class="chip ${c.picked_human ? "yes" : "no"}">${c.picked_human ? "picks human's" : "picks other"}</span>` : `<span class="chip">-</span>`; });
+  });
+  $("#hero-verdicts").innerHTML = v;
+  $("#f-pairs").textContent = D.n_pairs;
+  $("#f-unan").textContent = pct(D.unanimous.k / D.unanimous.n);
+  $("#f-split").textContent = pct(D.split.k / D.split.n);
+  $("#f-p").textContent = "p = " + D.fisher.p_two_sided.toFixed(3);
+})();
+
+/* ---- stats ---- */
+(function () {
+  const U = D.unanimous, S = D.split;
+  $("#s-unan").textContent = pct(U.k / U.n, 1); $("#s-unan-k").textContent = U.k; $("#s-unan-n").textContent = U.n; $("#s-unan-ci").textContent = ci(U.wilson95);
+  $("#s-split").textContent = pct(S.k / S.n, 0); $("#s-split-k").textContent = S.k; $("#s-split-n").textContent = S.n; $("#s-split-ci").textContent = ci(S.wilson95);
+  $("#s-kappa").textContent = D.kappa.toFixed(2);
+  const lv = D.calibration.levels;
+  const bars = $("#bars");
+  lv.slice().sort((x, y) => y.agreement - x.agreement).forEach(l => {
+    const b = el("div", { class: "bar" + (l.human_match < 0.5 && l.n >= 5 ? " low" : "") });
+    b.innerHTML = `<div class="col"><div class="fill" style="height:${Math.max(l.human_match * 100, 6)}%">${pct(l.human_match)}</div></div><div class="lab">agreement ${l.agreement.toFixed(2)}<br>${l.n} ${l.n === 1 ? "pair" : "pairs"}</div>`;
+    bars.append(b);
+  });
+  $("#calib-cap").textContent = `Brier ${D.calibration.brier_raw_agreement.toFixed(3)} against ${D.calibration.brier_constant_baseline.toFixed(3)} for a constant guess. Expected calibration error ${D.calibration.ece_by_agreement_level.toFixed(2)}. Exploratory.`;
+})();
+
+/* ---- loss explorer ---- */
+(function () {
+  const W = 640, H = 380, L = 54, R = 20, T = 30, B = 46;
+  const xmin = -6, xmax = 8, ymax = 4;
+  const sx = x => L + (x - xmin) / (xmax - xmin) * (W - L - R);
+  const sy = y => H - B - Math.min(y, ymax) / ymax * (H - T - B);
+  const sig = x => 1 / (1 + Math.exp(-x));
+  const lsig = x => -Math.log(1 + Math.exp(-x));
+  const loss = (x, e) => -(1 - e) * lsig(x) - e * lsig(-x);
+  const svg = $("#loss"), agr = $("#agr"), EMAX = 0.5;
+  const stat = D.calibration.levels.reduce((m, l) => (m[l.agreement] = l.n, m), {});
+  const presets = [
+    { a: 1, name: "Unanimous", note: (stat[1] ?? 0) + " of " + D.decisive + " pairs" },
+    { a: 0.83, name: "One dissent", note: (stat[0.833] ?? 0) + " pairs" },
+    { a: 0.67, name: "Split 2 to 1", note: (stat[0.667] ?? 0) + " pairs" },
+    { a: 0.5, name: "Coin flip", note: (stat[0.5] ?? 0) + " pair, plus " + D.ties + " ties" },
+  ];
+  const pbox = $("#presets");
+  presets.forEach((p, i) => { const b = el("button", { class: "preset", "aria-pressed": "false", type: "button" }, `${p.name}<small>${p.note}</small>`);
+    b.onclick = () => { agr.value = p.a; draw(); }; pbox.append(b); p.b = b; });
+  function path(e) { let d = ""; for (let x = xmin; x <= xmax + 1e-9; x += 0.1) d += (d ? "L" : "M") + sx(x).toFixed(1) + " " + sy(loss(x, e)).toFixed(1); return d; }
+  function draw() {
+    const a = parseFloat(agr.value), e = Math.min(0.5, EMAX * (1 - a));
+    const xs = e <= 1e-9 ? null : Math.log((1 - e) / e);
+    const g = -(1 - e) * 0.5 + e * 0.5;
+    $("#agr-out").textContent = a.toFixed(2);
+    $("#r-eps").textContent = e.toFixed(3);
+    $("#r-x").textContent = xs === null ? "none" : xs.toFixed(2);
+    $("#r-g").textContent = g.toFixed(3);
+    presets.forEach(p => p.b.setAttribute("aria-pressed", Math.abs(p.a - a) < 0.012));
+    let s = "";
+    for (let y = 0; y <= ymax; y++) s += `<path d="M${L} ${sy(y)}H${W - R}" stroke="#d9d9d3" stroke-width="1"/><text x="${L - 10}" y="${sy(y) + 4}" text-anchor="end" font-size="13" fill="#555">${y}</text>`;
+    for (let x = -4; x <= 8; x += 4) s += `<text x="${sx(x)}" y="${H - B + 22}" text-anchor="middle" font-size="13" fill="#555">${x}</text>`;
+    s += `<path d="M${sx(0)} ${T}V${H - B}" stroke="#999" stroke-width="1" stroke-dasharray="3 4"/>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" font-size="13" fill="#333">implicit reward margin x (positive means the model prefers the chosen answer)</text>`;
+    s += `<text x="${L}" y="14" font-size="13" fill="#333">loss per pair</text>`;
+    s += `<path d="${path(0)}" fill="none" stroke="#0f0f0f" stroke-width="2.5" stroke-linecap="round"/>`;
+    s += `<path d="${path(e)}" fill="none" stroke="#6a9a1f" stroke-width="3" stroke-linecap="round" id="da-path"/>`;
+    s += `<path d="M${sx(2.4)} ${T + 12}H${sx(3.4)}" stroke="#0f0f0f" stroke-width="2.5"/><text x="${sx(3.6)}" y="${T + 17}" font-size="14" fill="#0f0f0f">DPO keeps falling</text>`;
+    s += `<path d="M${sx(2.4)} ${T + 36}H${sx(3.4)}" stroke="#6a9a1f" stroke-width="3"/><text x="${sx(3.6)}" y="${T + 41}" font-size="14" fill="#3f6310" font-weight="500">${xs === null ? "DA-DPO (same as DPO)" : "DA-DPO stops at x* = " + xs.toFixed(2)}</text>`;
+    if (xs !== null && xs < xmax) {
+      const my = loss(xs, e);
+      s += `<path d="M${sx(xs)} ${sy(my)}V${H - B}" stroke="#6a9a1f" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+      s += `<circle cx="${sx(xs)}" cy="${sy(my)}" r="6" fill="#6a9a1f" stroke="#f4f4f0" stroke-width="2"/>`;
+    } else {
+      s += `<text x="${sx(1.2)}" y="${sy(0.5)}" font-size="14" fill="#3f6310" font-weight="500">${e === 0 ? "ε = 0: identical to DPO" : "no minimum in range"}</text>`;
+    }
+    svg.innerHTML = `<title id="loss-t">Loss against implicit reward margin</title><desc id="loss-d">DPO loss keeps falling. The disagreement-aware loss has a minimum at the target margin.</desc>` + s;
+    $("#loss-cap").textContent = e === 0 ? "A unanimous panel gives ε = 0, so the disagreement-aware loss is exactly DPO."
+      : `With ε = ${e.toFixed(3)} the loss stops rewarding margins beyond ${xs.toFixed(2)}, so a doubtful label cannot drag the model far. DPO would keep pushing.`;
+  }
+  agr.addEventListener("input", draw); draw();
+})();
+
+/* ---- noise chart ---- */
+(function () {
+  const W = 560, H = 300, L = 52, R = 16, T = 18, B = 44;
+  const m = D.noise.rff, lk = m.linked, un = m.uniform;
+  const vals = lk.concat(un), lo = Math.min(-0.3, ...vals.map(v => v.lo)), hi = Math.max(0.8, ...vals.map(v => v.hi));
+  const sx = r => L + r / 0.4 * (W - L - R), sy = y => T + (hi - y) / (hi - lo) * (H - T - B);
+  let s = "";
+  for (let y = Math.ceil(lo * 2) / 2; y <= hi; y += 0.5) s += `<path d="M${L} ${sy(y)}H${W - R}" stroke="${Math.abs(y) < 1e-9 ? "#555" : "#d9d9d3"}" stroke-width="1"/><text x="${L - 8}" y="${sy(y) + 4}" text-anchor="end" font-size="12" fill="#555">${y.toFixed(1)}</text>`;
+  lk.forEach(p => s += `<text x="${sx(p.rho)}" y="${H - B + 20}" text-anchor="middle" font-size="12" fill="#555">${p.rho.toFixed(1)}</text>`);
+  s += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" font-size="12" fill="#333">fraction of labels corrupted</text><text x="12" y="${T + 4}" font-size="12" fill="#333">accuracy gain over DPO, points</text>`;
+  const line = (pts, col, w, dash) => {
+    let d = pts.map((p, i) => (i ? "L" : "M") + sx(p.rho) + " " + sy(p.gain)).join("");
+    let o = `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" ${dash ? 'stroke-dasharray="5 5"' : ""} stroke-linecap="round"/>`;
+    pts.forEach(p => { o += `<path d="M${sx(p.rho)} ${sy(p.lo)}V${sy(p.hi)}" stroke="${col}" stroke-width="1.5" opacity=".6"/><circle class="pt" data-t="${p.gain.toFixed(2)} points (95% interval ${p.lo.toFixed(2)} to ${p.hi.toFixed(2)}) at ${p.rho.toFixed(1)} corruption" cx="${sx(p.rho)}" cy="${sy(p.gain)}" r="6" fill="${col}" stroke="#f4f4f0" stroke-width="2"/>`; });
+    return o;
+  };
+  s += line(un, "#7a7a7a", 2, true) + line(lk, "#4f7a12", 3, false);
+  const last = lk[lk.length - 1], lu = un[un.length - 1];
+  s += `<text x="${sx(0.4) - 8}" y="${sy(last.gain) - 14}" text-anchor="end" font-size="13" font-weight="500" fill="#3f6310">Noise follows disagreement</text>`;
+  s += `<text x="${sx(0.4) - 8}" y="${sy(lu.gain) + 24}" text-anchor="end" font-size="13" fill="#555">Uniform noise</text>`;
+  $("#noise").innerHTML = `<title id="noise-t">Accuracy gain of disagreement-aware DPO over DPO as label corruption grows</title>` + s;
+  const l = lk[lk.length - 1];
+  $("#noise-cap").textContent = `Random-feature Bradley-Terry model on real human-pair features, 20 seeds. At 40% corruption: +${l.gain.toFixed(2)} points (interval ${l.lo.toFixed(2)} to ${l.hi.toFixed(2)}). Agreement is simulated, so this is not a language-model result.`;
+  const tip = $("#tip");
+  document.querySelectorAll("#noise .pt").forEach(c => {
+    const on = e => { tip.textContent = c.dataset.t; tip.classList.add("on"); const r = c.getBoundingClientRect(); tip.style.left = Math.min(innerWidth - 250, r.left + 14) + "px"; tip.style.top = Math.max(8, r.top - 54) + "px"; };
+    c.addEventListener("mouseenter", on); c.addEventListener("mouseleave", () => tip.classList.remove("on"));
+  });
+})();
+
+/* ---- accordion ---- */
+(function () {
+  const panes = [...document.querySelectorAll(".pane")];
+  const open = p => panes.forEach(q => { const on = q === p; q.setAttribute("aria-expanded", on);
+    const o = q.querySelector(".open"); if (o) o.setAttribute("aria-hidden", !on); });
+  panes.forEach(p => p.addEventListener("click", () => open(p)));
+  $("#acc").addEventListener("keydown", e => { const i = panes.indexOf(document.activeElement); if (i < 0) return;
+    const j = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % panes.length : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + panes.length - 1) % panes.length : -1;
+    if (j >= 0) { e.preventDefault(); panes[j].focus(); open(panes[j]); } });
+})();
+
+/* ---- departure board ---- */
+(function () {
+  const names = { agree: "Agrees", "split-agree": "Agrees", "split-differ": "Differs", differ: "Differs", tie: "Tie" };
+  const box = $("#rows");
+  D.rows.forEach((r, i) => {
+    const e = Math.min(0.5, 0.5 * (1 - r.a)), xs = e <= 1e-9 ? null : Math.log((1 - e) / e);
+    const row = el("div", { class: "row" + (i === 3 ? " open" : "") });
+    const subset = r.subset === "helpful-base" ? "Helpful" : "Harmless";
+    row.innerHTML = `<button type="button" aria-expanded="${i === 3}" aria-controls="d${i}"><span class="name">${esc(r.qs)}</span><span class="hide-m">${subset}</span><span class="hide-m num nw">a = ${r.a.toFixed(2)}</span><span class="hide-m num nw">ε = ${e.toFixed(2)}</span><span class="st ${r.status}">${names[r.status]}</span></button>
+      <div class="detail" id="d${i}"><p class="qfull">${esc(r.q)}</p>
+        <div class="col"><b>Human-preferred</b>${esc(r.chosen)}</div><div class="col"><b>Other answer</b>${esc(r.rejected)}</div>
+        <div class="eps"><span>Panel agreement ${r.a.toFixed(2)}</span><span>Soft label ε = ${e.toFixed(2)}</span><span>Target margin ${xs === null ? "none (plain DPO)" : xs.toFixed(2)}</span>${r.scores ? `<span>Mean scores ${r.scores[0]} vs ${r.scores[1]}</span>` : ""}</div>
+        ${r.why ? `<div class="col" style="grid-column:1/-1"><b>A judge said</b>${esc(r.why)}</div>` : ""}</div>`;
+    row.querySelector("button").addEventListener("click", () => {
+      box.querySelectorAll(".row").forEach(x => { const on = x === row; x.classList.toggle("open", on); x.querySelector("button").setAttribute("aria-expanded", on); });
+    });
+    box.append(row);
+  });
+})();
+
+/* ---- footer mark ---- */
+(function () {
+  const word = "PrefAgent", cols = ["#dafa9c", "#f4f4f0", "#9fcb4a", "#dafa9c", "#f4f4f0", "#f0c35a", "#dafa9c", "#9fcb4a", "#f4f4f0"];
+  const hs = [88, 100, 74, 92, 64, 100, 80, 96, 70];
+  const m = $("#mark"); [...word].forEach((c, i) => { const d = el("div", { class: "L" }, esc(c)); d.style.background = cols[i]; d.style.height = hs[i] + "%"; m.append(d); });
+})();
+
+/* ---- count-up ---- */
+(function () {
+  if (reduce) return;
+  const ids = ["#f-pairs", "#f-unan", "#f-split", "#f-p", "#s-unan", "#s-split", "#s-kappa"];
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return; io.unobserve(e.target);
+    const n = e.target, txt = n.textContent, m = txt.match(/-?\d+(\.\d+)?/); if (!m) return;
+    const end = parseFloat(m[0]), dec = (m[1] || "").length - (m[1] ? 1 : 0);
+    const t0 = performance.now(), dur = 1000;
+    const step = t => { const k = Math.min(1, (t - t0) / dur), v = end * (1 - Math.pow(1 - k, 3));
+      n.textContent = txt.replace(m[0], v.toFixed(dec)); if (k < 1) requestAnimationFrame(step); else n.textContent = txt; };
+    requestAnimationFrame(step);
+  }), { threshold: .6 });
+  ids.forEach(i => io.observe($(i)));
+})();
+
+/* ---- reveal ---- */
+(function () {
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: .12, rootMargin: "0px 0px -6% 0px" });
+  document.querySelectorAll(".rv, .bar").forEach(n => io.observe(n));
+})();
+</script>
+</body>
+</html>

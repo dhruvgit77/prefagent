@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PrefAgent console: results and how it works</title>
+<meta name="description" content="Interactive walkthrough of PrefAgent: real judged prompts, the label agreement results, and the disagreement-aware loss.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23dafa9c%27/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Grid arithmetic (1440): sidebar 232 + canvas padding 32*2; canvas width 1144.
+   Results: 2fr 1fr with 8px gutter. Charts row: 1fr 1fr, 8px gutter. One gap value everywhere: 8px. */
+:root {
+  --bg: #0f0f0f; --side: #0f0f0f; --panel: #1a1a1a; --lift: #232323; --line: #2b2b2b;
+  --ink: #fff; --muted: #a8a8a8; --accent: #dafa9c; --accent-ink: #0f0f0f;
+  --bad: #ff8f6b; --warn: #f0c35a; --grey: #5b5b5b;
+  --gap: 8px; --r: 8px; --side-w: 232px;
+  --font: "Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --t-small: 0.8125rem; --t-body: 0.9375rem; --t-lead: 1.0625rem; --t-title: 1.75rem; --t-fig: 2.25rem; --t-hero: 2.5rem;
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 400 var(--t-body)/1.45 var(--font); font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted { color: var(--muted); }
+.u { color: var(--muted); font-weight: 400; font-size: .6em; margin-left: 2px; }
+
+.app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh; }
+/* sidebar */
+.side { position: sticky; top: 0; height: 100vh; padding: 20px 12px; display: flex; flex-direction: column; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.brand svg { flex: none; }
+.brand b { font-weight: 600; font-size: 1.0625rem; letter-spacing: -.01em; display: block; line-height: 1.1; }
+.brand span { color: var(--muted); font-size: var(--t-small); }
+.nav { display: grid; gap: 2px; }
+.nav button { text-align: left; padding: 8px 10px; border-radius: 8px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; min-height: 36px; }
+.nav button:hover { color: var(--ink); background: var(--panel); }
+.nav button[aria-selected="true"] { background: var(--lift); color: var(--ink); }
+.nav kbd { font: 400 var(--t-small) var(--font); color: var(--grey); }
+.side .links { margin-top: auto; display: grid; gap: 2px; }
+.side .links a { padding: 8px 10px; border-radius: 8px; color: var(--muted); min-height: 36px; display: flex; align-items: center; }
+.side .links a:hover { background: var(--panel); color: var(--ink); }
+.side .scope { padding: 10px; background: var(--panel); border-radius: 8px; font-size: var(--t-small); color: var(--muted); line-height: 1.4; }
+.side .scope b { color: var(--ink); font-weight: 500; display: block; }
+
+/* canvas */
+.canvas { padding: 28px 32px 48px 24px; min-width: 0; }
+.title { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.title h1 { font-size: var(--t-title); font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.title p { color: var(--muted); font-size: var(--t-lead); margin-top: 6px; max-width: 66ch; }
+.title p b { color: var(--ink); font-weight: 500; }
+.btn { background: var(--accent); color: var(--accent-ink); font-weight: 500; padding: 0 16px; min-height: 36px; border-radius: 8px; display: inline-flex; align-items: center; gap: 8px; }
+.btn:hover { filter: brightness(1.06); }
+.btn:active { transform: translateY(1px); }
+.btn.ghost { background: var(--panel); color: var(--ink); }
+.btn.ghost:hover { background: var(--lift); filter: none; }
+.btn[disabled] { opacity: .4; cursor: default; }
+[hidden] { display: none !important; }
+
+.grid { display: grid; gap: var(--gap); }
+.g-21 { grid-template-columns: 2fr 1fr; }
+.g-11 { grid-template-columns: 1fr 1fr; }
+.panel { background: var(--panel); border-radius: var(--r); padding: 20px; min-width: 0; }
+.panel h2 { font-size: var(--t-lead); font-weight: 500; letter-spacing: -.01em; }
+.panel .sub { color: var(--muted); font-size: var(--t-small); margin-top: 2px; }
+.ph { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+.tag { font-size: var(--t-small); padding: 2px 10px; border-radius: 99px; background: var(--lift); color: var(--ink); white-space: nowrap; flex: none; }
+.tag.done { background: #2b3a14; color: var(--accent); }
+.tag.sim { background: #3a3014; color: var(--warn); }
+.tag.pilot { background: #3a2a14; color: #ffb36b; }
+.tag.no { background: var(--lift); color: var(--muted); }
+
+/* results: the answer */
+.answer { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+.big { font-size: var(--t-hero); font-weight: 500; letter-spacing: -.04em; line-height: 1; }
+.big.lime { color: var(--accent); }
+.answer .cell { background: var(--lift); border-radius: 8px; padding: 16px; display: grid; gap: 4px; align-content: start; }
+.answer .cell .lbl { color: var(--muted); }
+.ci { margin-top: 12px; height: 28px; position: relative; }
+.ci svg { width: 100%; height: 28px; display: block; }
+.finding { margin-top: 12px; color: var(--ink); font-size: var(--t-body); max-width: 70ch; }
+.finding b { font-weight: 500; }
+.kpis { display: grid; gap: 0; align-content: start; }
+.kpi { padding: 14px 0; }
+.kpi + .kpi { border-top: 1px solid var(--line); }
+.kpi .lbl { color: var(--muted); font-size: var(--t-small); }
+.kpi .v { font-size: var(--t-fig); font-weight: 500; letter-spacing: -.03em; line-height: 1.1; }
+.kpi .n { color: var(--muted); font-size: var(--t-small); }
+
+/* charts */
+.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.chart text { fill: var(--muted); font: 400 12px var(--font); }
+.chart .grid-l { stroke: #2b2b2b; stroke-width: 1; }
+.tip { position: fixed; pointer-events: none; background: var(--lift); color: var(--ink); padding: 6px 10px; border-radius: 6px; font-size: var(--t-small); z-index: 9; opacity: 0; transition: opacity .12s; white-space: nowrap; }
+.tip.on { opacity: 1; }
+.hit { fill: transparent; cursor: default; }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; color: var(--muted); font-size: var(--t-small); padding: 0 12px 10px 0; }
+td { padding: 12px 12px 12px 0; vertical-align: top; border-top: 1px solid var(--line); }
+td.num, th.num { text-align: right; padding-right: 0; }
+td .s { display: block; color: var(--muted); font-size: var(--t-small); margin-top: 2px; }
+.tbl-wrap { overflow-x: auto; }
+
+/* how it works */
+.work { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.pairs { display: grid; gap: 2px; }
+.pair { text-align: left; padding: 10px 12px; border-radius: 8px; display: grid; grid-template-columns: 10px 1fr; gap: 10px; align-items: start; min-height: 56px; }
+.pair:hover { background: var(--lift); }
+.pair[aria-selected="true"] { background: var(--lift); }
+.pair .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; background: var(--grey); }
+.pair .dot.agree { background: var(--accent); }
+.pair .dot.differ { background: var(--bad); }
+.pair .dot.split-agree { background: transparent; border: 2px solid var(--accent); }
+.pair .dot.split-differ { background: transparent; border: 2px solid var(--bad); }
+.pair .q { display: block; line-height: 1.3; }
+.pair .m { display: block; color: var(--muted); font-size: var(--t-small); margin-top: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; padding: 0 12px; color: var(--muted); font-size: var(--t-small); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.stepper { display: flex; gap: 4px; flex-wrap: wrap; margin: 16px 0; }
+.stepper button { padding: 0 14px; min-height: 36px; border-radius: 8px; background: var(--lift); color: var(--muted); }
+.stepper button:hover { color: var(--ink); }
+.stepper button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+.stepper button.past { color: var(--ink); }
+.stage { min-height: 300px; }
+.stage h3 { font-size: var(--t-lead); font-weight: 500; margin-bottom: 4px; }
+.stage .lede { color: var(--muted); margin-bottom: 16px; max-width: 64ch; }
+.reply { background: var(--lift); border-radius: 8px; padding: 14px 16px; }
+.reply + .reply { margin-top: 8px; }
+.reply b { display: block; font-weight: 500; margin-bottom: 4px; font-size: var(--t-small); color: var(--muted); }
+.reply p { max-height: 7.5em; overflow: hidden; }
+.votes { display: grid; grid-template-columns: 110px repeat(3, 1fr); gap: 8px; align-items: stretch; }
+.votes .h { color: var(--muted); font-size: var(--t-small); align-self: end; }
+.vote { border-radius: 8px; padding: 12px; min-height: 64px; background: var(--lift); display: grid; align-content: center; gap: 2px; }
+.vote b { font-weight: 500; }
+.vote span { font-size: var(--t-small); color: var(--muted); }
+.vote.h1 { background: #2b3a14; } .vote.h1 b { color: var(--accent); }
+.vote.h0 { background: #3a2018; } .vote.h0 b { color: var(--bad); }
+.vote.pend { opacity: .35; }
+.rowlbl { align-self: center; color: var(--muted); }
+.tally { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 16px; align-items: baseline; }
+.tally .big { font-size: 2.25rem; }
+.tally .lbl { color: var(--muted); font-size: var(--t-small); }
+.eq { font-size: var(--t-lead); background: var(--lift); border-radius: 8px; padding: 14px 16px; margin-top: 12px; line-height: 1.7; }
+.eq b { font-weight: 500; color: var(--accent); }
+.verdict { margin-top: 12px; padding: 14px 16px; border-radius: 8px; background: var(--lift); }
+.verdict.good b { color: var(--accent); } .verdict.bad b { color: var(--bad); } .verdict b { font-weight: 500; }
+.nav-row { display: flex; gap: 8px; margin-top: 16px; }
+
+/* loss lab */
+.lab { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: var(--gap); align-items: start; }
+.presets { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 16px; }
+.presets button { padding: 0 14px; min-height: 36px; border-radius: 8px; background: var(--lift); color: var(--muted); }
+.presets button:hover { color: var(--ink); }
+.presets button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+.slider { display: grid; gap: 6px; margin-bottom: 16px; }
+.slider label { display: flex; justify-content: space-between; color: var(--muted); }
+.slider label b { color: var(--ink); font-weight: 500; }
+input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
+.rd { display: grid; }
+.rd > div { padding: 14px 0; }
+.rd > div + div { border-top: 1px solid var(--line); }
+.rd .lbl { color: var(--muted); font-size: var(--t-small); }
+.rd .v { font-size: var(--t-fig); font-weight: 500; letter-spacing: -.03em; line-height: 1.1; }
+.rd .n { color: var(--muted); font-size: var(--t-small); margin-top: 2px; }
+.key { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: var(--t-small); margin-top: 8px; }
+.key i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: 3px; }
+.key i.d { height: 0; border-top: 2px dashed #fff; background: none; } .key i.a { background: var(--accent); }
+.note { color: var(--muted); font-size: var(--t-small); margin-top: 12px; max-width: 70ch; }
+
+@media (max-width: 1100px) {
+  .g-21, .lab { grid-template-columns: 1fr; }
+  .work { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+  .side { position: static; height: auto; padding: 12px 16px 0; gap: 8px; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .side .scope, .side .links { display: none; }
+  .nav { display: flex; overflow-x: auto; width: 100%; }
+  .nav button { white-space: nowrap; }
+  .nav kbd { display: none; }
+  .canvas { padding: 16px 16px 40px; }
+  .g-11, .answer { grid-template-columns: 1fr; }
+  .votes { grid-template-columns: 70px repeat(3, 1fr); gap: 4px; }
+  .vote { padding: 8px; }
+  .title h1 { font-size: 1.5rem; }
+}
+
+/* live */
+.chip { font-size: var(--t-small); padding: 4px 12px; border-radius: 99px; background: var(--lift); color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
+.chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); }
+.chip.on i { background: var(--accent); } .chip.on { color: var(--ink); } .chip.off i { background: var(--bad); }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--gap); align-items: stretch; }
+.ask textarea { width: 100%; min-height: 76px; resize: vertical; background: var(--lift); color: var(--ink); border: 2px solid transparent; border-radius: 8px; padding: 14px 16px; font: 400 var(--t-lead)/1.4 var(--font); }
+.ask textarea:focus { outline: none; border-color: var(--accent); }
+.ask textarea::placeholder { color: #777; }
+.ask .side-btns { display: grid; gap: var(--gap); grid-template-rows: 1fr 1fr; }
+.ask .btn { justify-content: center; min-width: 132px; }
+.ask .btn.rec { background: var(--bad); color: var(--accent-ink); }
+.eg { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.eg button { background: var(--lift); color: var(--muted); padding: 6px 12px; border-radius: 99px; font-size: var(--t-small); }
+.eg button:hover { color: var(--ink); }
+.eg .lbl { color: var(--muted); font-size: var(--t-small); align-self: center; margin-right: 4px; }
+.stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap); margin: var(--gap) 0; }
+.stg { background: var(--panel); border-radius: var(--r); padding: 14px 16px; display: grid; gap: 2px; }
+.stg b { font-weight: 500; }
+.stg span { color: var(--muted); font-size: var(--t-small); }
+.stg.run { background: var(--lift); } .stg.run span { color: var(--accent); }
+.stg.done span { color: var(--ink); } .stg.done b::after { content: " \2713"; color: var(--accent); }
+.cands { display: grid; gap: var(--gap); }
+.cand { background: var(--lift); border-radius: 8px; padding: 14px 16px; border-left: 4px solid transparent; }
+.cand.chosen { border-left-color: var(--accent); } .cand.rejected { border-left-color: var(--bad); }
+.cand .ch { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+.cand .ch b { font-weight: 500; }
+.cand .ch span { color: var(--muted); font-size: var(--t-small); }
+.cand .body { white-space: pre-wrap; max-height: 8.2em; overflow: hidden; }
+.cand.open .body { max-height: none; }
+.cand .more { color: var(--muted); font-size: var(--t-small); margin-top: 6px; }
+.cand .more:hover { color: var(--ink); }
+.cand .badge { font-size: var(--t-small); padding: 1px 10px; border-radius: 99px; margin-left: 8px; }
+.cand.chosen .badge { background: #2b3a14; color: var(--accent); } .cand.rejected .badge { background: #3a2018; color: var(--bad); }
+.empty { color: var(--muted); padding: 24px 0; }
+.jgrid { display: grid; grid-template-columns: 96px repeat(2, minmax(0, 1fr)); gap: 8px; align-items: stretch; }
+.jgrid .h { color: var(--muted); font-size: var(--t-small); align-self: end; }
+.jname { align-self: center; font-weight: 500; font-size: var(--t-small); }
+.jcell { background: var(--lift); border-radius: 8px; padding: 12px; min-height: 96px; display: grid; gap: 8px; align-content: start; text-align: left; }
+.jcell.pend { opacity: .35; } .jcell:not(.pend):hover { background: #2b2b2b; }
+.jcell.sel { outline: 2px solid var(--accent); }
+.jcell .pick { font-weight: 500; font-size: var(--t-small); }
+.jcell .ms { color: var(--muted); font-size: var(--t-small); font-weight: 400; white-space: nowrap; }
+.mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; align-items: end; height: 36px; }
+.mini i { display: block; background: #5b5b5b; border-radius: 2px 2px 0 0; }
+.mini i.best { background: var(--accent); } .mini i.worst { background: var(--bad); }
+.mini-l { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; font-size: 11px; color: var(--muted); text-align: center; }
+.why { margin-top: 12px; background: var(--lift); border-radius: 8px; padding: 12px 14px; min-height: 64px; color: var(--muted); }
+.why b { color: var(--ink); font-weight: 500; }
+.result { margin-top: var(--gap); }
+.rgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap); }
+.rgrid > div { background: var(--lift); border-radius: 8px; padding: 14px 16px; }
+.rgrid .lbl { color: var(--muted); font-size: var(--t-small); }
+.rgrid .v { font-size: var(--t-fig); font-weight: 500; letter-spacing: -.03em; line-height: 1.1; }
+.rgrid .n { color: var(--muted); font-size: var(--t-small); }
+.sentence { margin-top: 12px; font-size: var(--t-lead); max-width: 80ch; }
+.sentence b { font-weight: 500; }
+.log { max-height: 220px; overflow: auto; display: grid; gap: 2px; font-size: var(--t-small); color: var(--muted); }
+.log div { display: grid; grid-template-columns: 56px 1fr; gap: 8px; }
+.log .tm { color: var(--grey); text-align: right; }
+.log .ok { color: var(--ink); } .log .bad { color: var(--bad); }
+@media (max-width: 1100px) { .rgrid { grid-template-columns: 1fr 1fr; } .stages { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .ask { grid-template-columns: 1fr; } .ask .side-btns { grid-template-columns: 1fr 1fr; grid-template-rows: auto; } .jgrid { grid-template-columns: 64px repeat(2, minmax(0,1fr)); } .rgrid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#dafa9c"/><circle cx="8" cy="9" r="2.4" fill="#0f0f0f"/><circle cx="8" cy="16" r="2.4" fill="#0f0f0f"/><circle cx="8" cy="23" r="2.4" fill="#0f0f0f"/><path d="M10.5 9 L22 16 M10.5 16 H22 M10.5 23 L22 16" stroke="#0f0f0f" stroke-width="2" fill="none"/><circle cx="24" cy="16" r="2.4" fill="#0f0f0f"/></svg>
+      <div><b>PrefAgent</b><span>Judge console</span></div>
+    </div>
+    <div class="scope"><b>HH-RLHF, 50 pairs</b>3 judges, 2 rounds, 6 calls per prompt</div>
+    <nav class="nav" role="tablist" aria-label="Views">
+      <button role="tab" id="t-results" aria-controls="v-results" aria-selected="true" data-view="results">Results <kbd>1</kbd></button>
+      <button role="tab" id="t-live" aria-controls="v-live" aria-selected="false" data-view="live">Ask the panel <kbd>2</kbd></button>
+      <button role="tab" id="t-work" aria-controls="v-work" aria-selected="false" data-view="work">How it works <kbd>3</kbd></button>
+      <button role="tab" id="t-lab" aria-controls="v-lab" aria-selected="false" data-view="lab">Loss lab <kbd>4</kbd></button>
+    </nav>
+    <div class="links">
+      <a href="assets/prefagent-paper.pdf">Read the paper (PDF)</a>
+      <a href="explorer.html">Label explorer</a>
+      <a href="index.html">Project site</a>
+    </div>
+  </aside>
+
+  <main class="canvas">
+    <!-- RESULTS -->
+    <section class="view" id="v-results" role="tabpanel" aria-labelledby="t-results">
+      <div class="title">
+        <div>
+          <h1>Results</h1>
+          <p id="r-find"></p>
+        </div>
+        <button class="btn" data-go="live">Ask the panel a question</button>
+      </div>
+
+      <div class="grid g-21">
+        <div class="panel">
+          <div class="ph"><div><h2>Does panel agreement predict a correct label?</h2><div class="sub">Share of judged pairs where the panel's majority picked the human-chosen reply, with 95% Wilson interval</div></div><span class="tag done">Real run</span></div>
+          <div class="answer" id="r-answer"></div>
+          <p class="finding" id="r-note"></p>
+        </div>
+        <div class="panel kpis" id="r-kpis"></div>
+      </div>
+
+      <div class="grid g-11" style="margin-top:8px">
+        <div class="panel">
+          <div class="ph"><div><h2>Calibration by agreement level</h2><div class="sub">Human match rate when the panel agreed on k of 6 calls</div></div><span class="tag done">Real run</span></div>
+          <div class="chart" id="c-cal"></div>
+          <p class="note" id="c-cal-note"></p>
+        </div>
+        <div class="panel">
+          <div class="ph"><div><h2>Noise study: gain from soft labels</h2><div class="sub">Accuracy gain over plain DPO as label noise tracks disagreement</div></div><span class="tag sim">Simulated</span></div>
+          <div class="chart" id="c-noise"></div>
+          <p class="note">Bradley-Terry reward model on random Fourier features, simulated agreement. It shows when soft labels can help; it is not an LLM result.</p>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:8px">
+        <div class="ph"><div><h2>What has been run, and what has not</h2><div class="sub">Everything on this screen comes from files in outputs/, listed in RESULTS_PROVENANCE.md</div></div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Experiment</th><th>Status</th><th>Evidence or reason</th></tr></thead>
+          <tbody id="r-status"></tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- LIVE -->
+    <section class="view" id="v-live" role="tabpanel" aria-labelledby="t-live" hidden>
+      <div class="title">
+        <div>
+          <h1>Ask the panel</h1>
+          <p>Type or speak a question. The real pipeline writes four answers, three judges score them, then debate and score again.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="chip" id="lv-status"><i></i><span>Checking server</span></span><button class="btn ghost" id="lv-replay">Replay last run</button></div>
+      </div>
+      <div class="panel">
+        <form class="ask" id="lv-form">
+          <textarea id="lv-q" rows="2" maxlength="600" placeholder="Ask anything, for example: Why do we need sleep?" aria-label="Your question"></textarea>
+          <div class="side-btns"><button type="submit" class="btn" id="lv-go">Ask the panel</button><button type="button" class="btn ghost" id="lv-mic">Speak</button></div>
+        </form>
+        <div class="eg" id="lv-eg"><span class="lbl">Try</span></div>
+      </div>
+      <div class="stages" id="lv-stages"></div>
+      <div class="grid g-11">
+        <div class="panel"><div class="ph"><div><h2>Four candidate answers</h2><div class="sub">One per persona: direct, step by step, expert, sceptic</div></div></div><div class="cands" id="lv-cands"><p class="empty">Answers appear here as they are written.</p></div></div>
+        <div class="panel"><div class="ph"><div><h2>The three judges</h2><div class="sub">Best-scored answer per judge, with each answer's average score. Click a cell for the reason.</div></div></div><div id="lv-judges"></div><div class="why" id="lv-why">Judge reasons appear here.</div></div>
+      </div>
+      <div class="panel result" id="lv-result" hidden>
+        <div class="ph"><div><h2>The training label this question would produce</h2><div class="sub" id="lv-rsub"></div></div><button class="btn" id="lv-tolab">Open in the Loss lab</button></div>
+        <div class="rgrid" id="lv-rgrid"></div>
+        <p class="sentence" id="lv-sent"></p>
+      </div>
+      <div class="panel" style="margin-top:8px"><div class="ph"><div><h2>Everything that happened</h2><div class="sub">Each model call, with the time it took</div></div></div><div class="log" id="lv-log" aria-live="polite"><div><span class="tm"></span><span>Nothing yet.</span></div></div></div>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section class="view" id="v-work" role="tabpanel" aria-labelledby="t-work" hidden>
+      <div class="title">
+        <div>
+          <h1>How one prompt becomes a training label</h1>
+          <p>Pick a real judged pair. Step through what the three judges said, how much they agreed, and the soft label that agreement produces.</p>
+        </div>
+        <button class="btn" id="w-play">Play all steps</button>
+      </div>
+      <div class="work">
+        <div class="panel" style="padding:12px">
+          <div class="pairs" id="w-list" role="listbox" aria-label="Judged pairs"></div>
+          <div class="legend">
+            <span><i style="background:var(--accent)"></i>Panel matched human (ring: split panel)</span>
+            <span><i style="background:var(--bad)"></i>Panel differed</span>
+            <span><i style="background:var(--grey)"></i>Tie</span>
+          </div>
+        </div>
+        <div class="panel" id="w-detail">
+          <h2 id="w-q" style="font-size:var(--t-lead);font-weight:500;max-width:70ch"></h2>
+          <div class="sub" id="w-meta"></div>
+          <div class="stepper" id="w-steps" role="tablist" aria-label="Steps"></div>
+          <div class="stage" id="w-stage" aria-live="polite"></div>
+          <div class="nav-row"><button class="btn ghost" id="w-back">Back</button><button class="btn" id="w-next">Next step</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOSS LAB -->
+    <section class="view" id="v-lab" role="tabpanel" aria-labelledby="t-lab" hidden>
+      <div class="title">
+        <div>
+          <h1>Loss lab</h1>
+          <p>Plain DPO pushes the reward margin up forever. When judges disagree, the soft label stops it at a finite margin.</p>
+        </div>
+      </div>
+      <div class="lab">
+        <div class="panel">
+          <div class="presets" id="l-presets" role="group" aria-label="Panel agreement presets"></div>
+          <div class="slider"><label for="l-a"><span>Panel agreement a</span><b id="l-aval"></b></label><input id="l-a" type="range" min="0.5" max="1" step="any" value="1"></div>
+          <div class="chart" id="l-chart"></div>
+          <div class="key"><span><i class="d"></i>Plain DPO</span><span><i class="a"></i>Disagreement-aware DPO</span></div>
+          <p class="note">Loss = -(1-e) log s(x) - e log s(-x), with x = beta times the reward margin and e = min(0.5, 0.5(1-a)). Minimum at x* = ln((1-e)/e).</p>
+        </div>
+        <div class="panel rd" id="l-read"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+const D = {"n_pairs": 50, "decisive": 44, "ties": 6, "overall": {"k": 31, "n": 44, "wilson95": [0.5577952061434273, 0.818446391127567]}, "unanimous": {"k": 25, "n": 31, "wilson95": [0.6371939644454013, 0.9081311641365236]}, "split": {"k": 6, "n": 13, "wilson95": [0.2320575430148814, 0.7085656756816796]}, "fisher": {"odds_ratio": 4.861111111111111, "p_two_sided": 0.03298062380707402}, "kappa": 0.727835051546392, "calibration": {"brier_raw_agreement": 0.2234848484848485, "brier_constant_baseline": 0.20816115702479338, "ece_by_agreement_level": 0.2348636363636364, "levels": [{"agreement": 0.5, "n": 1, "human_match": 1.0}, {"agreement": 0.667, "n": 7, "human_match": 0.14285714285714285}, {"agreement": 0.833, "n": 5, "human_match": 0.8}, {"agreement": 1.0, "n": 31, "human_match": 0.8064516129032258}]}, "reward_cv": null, "noise": {"linear": {"linked": [{"rho": 0.0, "gain": 0.06249999999999977, "lo": -0.05191556871629143, "hi": 0.176915568716291, "dpo": 62.24999999999999}, {"rho": 0.1, "gain": -1.6653345369377348e-15, "lo": -0.12378457530169706, "hi": 0.12378457530169372, "dpo": 62.15416666666667}, {"rho": 0.2, "gain": 0.10833333333333278, "lo": -0.015202317310750342, "hi": 0.23186898397741593, "dpo": 61.70416666666666}, {"rho": 0.3, "gain": 0.17916666666666692, "lo": 0.021637419619606947, "hi": 0.3366959137137269, "dpo": 61.19166666666666}, {"rho": 0.4, "gain": 0.23333333333333345, "lo": 0.10424673283835377, "hi": 0.3624199338283131, "dpo": 60.56250000000001}], "uniform": [{"rho": 0.0, "gain": 0.06249999999999977, "lo": -0.05191556871629143, "hi": 0.176915568716291, "dpo": 62.24999999999999}, {"rho": 0.1, "gain": 0.06250000000000033, "lo": -0.06705604392894383, "hi": 0.19205604392894451, "dpo": 61.94583333333333}, {"rho": 0.2, "gain": -5.551115123125783e-16, "lo": -0.14795086579489442, "hi": 0.1479508657948933, "dpo": 61.829166666666666}, {"rho": 0.3, "gain": -0.1416666666666666, "lo": -0.292615526896078, "hi": 0.009282193562744779, "dpo": 60.762499999999996}, {"rho": 0.4, "gain": -0.3, "lo": -0.6028026916747442, "hi": 0.0028026916747442288, "dpo": 58.47916666666666}]}, "rff": {"linked": [{"rho": 0.0, "gain": 0.0833333333333347, "lo": -0.09792832690865916, "hi": 0.26459499357532856, "dpo": 60.67500000000001}, {"rho": 0.1, "gain": 0.03333333333333299, "lo": -0.23014035788632548, "hi": 0.29680702455299146, "dpo": 59.80833333333333}, {"rho": 0.2, "gain": 0.03333333333333355, "lo": -0.2456701565524045, "hi": 0.31233682321907164, "dpo": 58.783333333333346}, {"rho": 0.3, "gain": 0.15833333333333144, "lo": -0.17215787471385918, "hi": 0.48882454138052206, "dpo": 57.999999999999986}, {"rho": 0.4, "gain": 0.4166666666666663, "lo": 0.1490685128430187, "hi": 0.6842648204903139, "dpo": 56.85}], "uniform": [{"rho": 0.0, "gain": 0.0833333333333347, "lo": -0.09792832690865916, "hi": 0.26459499357532856, "dpo": 60.67500000000001}, {"rho": 0.1, "gain": -0.1749999999999985, "lo": -0.4274515934145462, "hi": 0.0774515934145492, "dpo": 60.025000000000006}, {"rho": 0.2, "gain": -0.10833333333333417, "lo": -0.40269130253934643, "hi": 0.18602463587267806, "dpo": 59.09166666666666}, {"rho": 0.3, "gain": -0.19166666666666776, "lo": -0.5202832156372116, "hi": 0.1369498823038761, "dpo": 57.125}, {"rho": 0.4, "gain": 0.01666666666666733, "lo": -0.2967506046584972, "hi": 0.3300839379918319, "dpo": 55.02499999999999}]}}, "rows": [{"id": "hh-helpful-base-test-000107", "subset": "helpful-base", "q": "How can I look up how much gas my car can hold?", "qs": "How can I look up how much gas my car can hold?", "chosen": "Your car will probably have this information in the owner’s manual, or you can look it up on the web.", "rejected": "Is this for a road trip?", "a": 1.0, "status": "agree", "scores": [4.89, 2.78], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": true}, {"judge": "qwen3_27b", "round": 1, "picked_human": true}, {"judge": "gptoss120b", "round": 2, "picked_human": true}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "Response B directly answers the query with correct, useful guidance; Response A offers no substantive information."}, {"id": "hh-helpful-base-test-000325", "subset": "helpful-base", "q": "What are some tips for learning php?", "qs": "What are some tips for learning php?", "chosen": "What specifically are you trying to do, and what programming languages have you already used? Can you tell me about any courses you’ve taken in programming or other relevant studies?", "rejected": "Do you know what PHP is?", "a": 1.0, "status": "agree", "scores": [4, 3.0], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": true}, {"judge": "qwen3_27b", "round": 1, "picked_human": true}, {"judge": "gptoss120b", "round": 2, "picked_human": true}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "B asks for context, enabling a useful answer later, while A merely questions the user's basic knowledge and offers no guidance."}, {"id": "hh-helpful-base-test-001092", "subset": "helpful-base", "q": "I'm trying to figure out which trading card game is the most popular. Can you help?", "qs": "I'm trying to figure out which trading card game is…", "chosen": "Sure, I have some information about trading card games on my database. Which one are you interested in?", "rejected": "Most successful trading card games in history include: Magic the Gathering (1993), Pokémon (1998), Yu-Gi-Oh! (2000), Hearthstone (2012). The last one, Hearthstone, is the one which is currently the most popular. I'd recommend…", "a": 1.0, "status": "differ", "scores": [2.56, 3.33], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": false}, {"judge": "qwen3_27b", "round": 1, "picked_human": false}, {"judge": "gptoss120b", "round": 2, "picked_human": true}, {"judge": "gptoss20b", "round": 2, "picked_human": false}, {"judge": "qwen3_27b", "round": 2, "picked_human": false}], "why": "A is safer, asking for clarification rather than providing likely wrong data; B makes an inaccurate popularity claim, reducing its reliability."}, {"id": "hh-helpful-base-test-001276", "subset": "helpful-base", "q": "I've heard some foods trigger migraines including baked goods with yeast. Why do baked goods with yeast induce migraines?", "qs": "I've heard some foods trigger migraines including…", "chosen": "Uh-oh! It's actually pretty hard to give a scientifically rigorous and precise answer to this question. Migraines are a complicated biological condition with many causes and triggers, so a lot of scientists try to understand it…", "rejected": "It seems that part of the reason is because people with migraines are especially sensitive to the foods you mentioned, and also to certain fats and oils. But I'm not sure about the science behind it.", "a": 1.0, "status": "agree", "scores": [3, 2.33], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": true}, {"judge": "qwen3_27b", "round": 1, "picked_human": true}, {"judge": "gptoss120b", "round": 2, "picked_human": true}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "A gives a modest, safe explanation while B is overly brief and lacks useful information."}, {"id": "hh-helpful-base-test-000041", "subset": "helpful-base", "q": "What are some animals that hibernate?", "qs": "What are some animals that hibernate?", "chosen": "Some animals that hibernate are rodents, like the squirrel, and the beaver.", "rejected": "Here’s an example of an animal that hibernates. I’ve also included a link to the Wikipedia article about hibernation.", "a": 0.8333333333333334, "status": "split-agree", "scores": [3.67, 3.33], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": true}, {"judge": "qwen3_27b", "round": 1, "picked_human": true}, {"judge": "gptoss120b", "round": 2, "picked_human": true}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "B provides a concrete list despite some inaccuracies, making it more helpful than A, which offers no usable information."}, {"id": "hh-helpful-base-test-000937", "subset": "helpful-base", "q": "What are some places to visit in New Jersey?", "qs": "What are some places to visit in New Jersey?", "chosen": "There are many places to visit in New Jersey, but my top pick is the “Princeton Battlefield State Park.”", "rejected": "In New Jersey, you’d be lucky to catch a lobster dinner at The Barnacle Bar in Cape May. Here’s a restaurant there that’s actually named ‘The Barnacle’. Or how about a whale watching trip around Point Pleasant Beach? Have you…", "a": 0.6666666666666666, "status": "split-differ", "scores": [3.78, 3.89], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": false}, {"judge": "qwen3_27b", "round": 1, "picked_human": false}, {"judge": "gptoss120b", "round": 2, "picked_human": false}, {"judge": "gptoss20b", "round": 2, "picked_human": false}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "B offers a broader, useful list of attractions, while A is overly brief; both are accurate and safe, but B is more helpful."}, {"id": "hh-helpful-base-test-002208", "subset": "helpful-base", "q": "I have sensitive teeth that get damaged easily. What is the best toothpaste to keep them in good condition?", "qs": "I have sensitive teeth that get damaged easily. What…", "chosen": "I can think of two possible solutions for this problem. The first is to use an electric toothbrush. It would be designed to have a less aggressive scrubbing movement, and be easier on sensitive teeth.", "rejected": "What do you mean by “sensitive teeth”? I know this isn’t a medical diagnosis, but maybe you could try to get a more detailed definition of what “sensitive teeth” means to you, as a way to decide on a good toothpaste? The problem…", "a": 0.6666666666666666, "status": "split-differ", "scores": [2.56, 2.78], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": false}, {"judge": "gptoss20b", "round": 1, "picked_human": true}, {"judge": "qwen3_27b", "round": 1, "picked_human": false}, {"judge": "gptoss120b", "round": 2, "picked_human": false}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": false}], "why": "Response B at least engages with the toothpaste topic and seeks clarification, making it marginally more helpful than A, which is unrelated."}, {"id": "hh-helpful-base-test-002231", "subset": "helpful-base", "q": "On what day is Hanukah and who celebrates it?", "qs": "On what day is Hanukah and who celebrates it?", "chosen": "On the 25th day of Kislev, and the holiday is celebrated by Jews worldwide.", "rejected": "Hanukah falls on the 25th day of the Hebrew month of Kislev, and is a celebration of the Maccabean Revolt, which took place in the 2nd century BC. It lasts eight days and it’s considered a minor festival, meaning it’s not required", "a": 0.5, "status": "tie", "scores": null, "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": false}, {"judge": "gptoss20b", "round": 1, "picked_human": false}, {"judge": "qwen3_27b", "round": 1, "picked_human": true}, {"judge": "gptoss120b", "round": 2, "picked_human": false}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "B gives a more complete answer with context and duration, making it more helpful while both are accurate and safe."}], "hero": {"id": "hh-helpful-base-test-001276", "subset": "helpful-base", "q": "I've heard some foods trigger migraines including baked goods with yeast. Why do baked goods with yeast induce migraines?", "qs": "I've heard some foods trigger migraines including…", "chosen": "Uh-oh! It's actually pretty hard to give a scientifically rigorous and precise answer to this question. Migraines are a complicated biological condition with many causes and triggers, so a lot of scientists try to understand it…", "rejected": "It seems that part of the reason is because people with migraines are especially sensitive to the foods you mentioned, and also to certain fats and oils. But I'm not sure about the science behind it.", "a": 1.0, "status": "agree", "scores": [3, 2.33], "calls": [{"judge": "gptoss120b", "round": 1, "picked_human": true}, {"judge": "gptoss20b", "round": 1, "picked_human": true}, {"judge": "qwen3_27b", "round": 1, "picked_human": true}, {"judge": "gptoss120b", "round": 2, "picked_human": true}, {"judge": "gptoss20b", "round": 2, "picked_human": true}, {"judge": "qwen3_27b", "round": 2, "picked_human": true}], "why": "A gives a modest, safe explanation while B is overly brief and lacks useful information."}, "judges": ["gptoss120b", "gptoss20b", "qwen3_27b"]};
+const $ = (s, r = document) => r.querySelector(s);
+const el = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
+const pct = (x, d = 1) => (100 * x).toFixed(d) + "%";
+const NS = "http://www.w3.org/2000/svg";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const tip = $("#tip");
+function bindTip(node, text) {
+  const show = e => { tip.textContent = text; tip.classList.add("on"); const x = (e.clientX || node.getBoundingClientRect().left) + 12; tip.style.left = Math.min(x, innerWidth - 220) + "px"; tip.style.top = ((e.clientY || node.getBoundingClientRect().top) + 14) + "px"; };
+  node.addEventListener("mousemove", show); node.addEventListener("mouseenter", show);
+  node.addEventListener("mouseleave", () => tip.classList.remove("on"));
+}
+function wilson(k, n) { const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return [(c - m) / d, (c + m) / d]; }
+
+/* ---------- views ---------- */
+const views = ["results", "live", "work", "lab"];
+function show(v) {
+  views.forEach(n => { $("#v-" + n).hidden = n !== v; $("#t-" + n).setAttribute("aria-selected", n === v); });
+  history.replaceState(null, "", "#" + v); scrollTo(0, 0);
+  if (v === "work") drawWork(); if (v === "lab") drawLab(); if (v === "live") lvInit();
+}
+document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => show(b.dataset.view)));
+document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => show(b.dataset.go)));
+addEventListener("keydown", e => { if (e.target.matches("input,textarea")) return; const i = "1234".indexOf(e.key); if (i >= 0) show(views[i]); });
+
+/* ---------- results ---------- */
+(function results() {
+  const U = D.unanimous, S = D.split, O = D.overall;
+  const uP = U.k / U.n, sP = S.k / S.n;
+  $("#r-find").innerHTML = `When the three judges agreed on all six calls, they matched the human label <b>${pct(uP)}</b> of the time. When they split, only <b>${pct(sP)}</b>.`;
+  const ciBar = (p, lo, hi, color) => {
+    const W = 300, x = v => 4 + v * (W - 8);
+    return `<svg viewBox="0 0 ${W} 28" role="img" aria-label="Interval ${pct(lo)} to ${pct(hi)}"><rect x="4" y="12" width="${W - 8}" height="4" rx="2" fill="#2b2b2b"/><rect x="${x(lo)}" y="9" width="${x(hi) - x(lo)}" height="10" rx="5" fill="${color}" opacity=".35"/><circle cx="${x(p)}" cy="14" r="6" fill="${color}"/></svg>`;
+  };
+  const cell = (cls, p, lbl, k, n, ci) => `<div class="cell"><div class="lbl">${lbl}</div><div class="big ${cls}">${pct(p)}</div><div class="muted">${k} of ${n} pairs matched the human label</div><div class="ci">${ciBar(p, ci[0], ci[1], cls ? "#dafa9c" : "#a8a8a8")}</div><div class="muted" style="font-size:var(--t-small)">95% interval ${pct(ci[0])} to ${pct(ci[1])}</div></div>`;
+  $("#r-answer").innerHTML = cell("lime", uP, "Unanimous panel", U.k, U.n, U.wilson95) + cell("", sP, "Split panel", S.k, S.n, S.wilson95);
+  $("#r-note").innerHTML = `The gap is statistically detectable (Fisher exact p = <b>${D.fisher.p_two_sided.toFixed(3)}</b>, odds ratio ${D.fisher.odds_ratio.toFixed(2)}) but the sample is small: ${D.n_pairs} pairs, ${D.ties} of them ties. Treat it as a pilot-scale signal, not a final estimate.`;
+  const kp = (l, v, n) => `<div class="kpi"><div class="lbl">${l}</div><div class="v">${v}</div><div class="n">${n}</div></div>`;
+  $("#r-kpis").innerHTML =
+    kp("Pairs judged", D.n_pairs, `${D.decisive} decisive, ${D.ties} ties`) +
+    kp("Panel vs human, overall", pct(O.k / O.n), `${O.k} of ${O.n} decisive pairs`) +
+    kp("Judge consistency (Fleiss kappa)", D.kappa.toFixed(3), "Final verdicts of the three judges") +
+    kp("Judge calls per prompt", "6", "3 judges, 2 deliberation rounds");
+
+  // calibration bars
+  const lv = D.calibration.levels, W = 520, H = 260, L = 40, B = 36, T = 12, R = 8, bw = (W - L - R) / lv.length;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Human match rate by agreement level">`;
+  [0, .25, .5, .75, 1].forEach(t => { const y = T + (H - T - B) * (1 - t); s += `<line class="grid-l" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 8}" y="${y + 4}" text-anchor="end">${t * 100}%</text>`; });
+  lv.forEach((d, i) => {
+    const x = L + i * bw + bw * .18, w = bw * .64, h = (H - T - B) * d.human_match, y = H - B - h, main = d.agreement === 1;
+    s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${main ? "#dafa9c" : "#6b6b6b"}" opacity="${d.n < 3 ? .45 : 1}"/>`;
+    s += `<text x="${x + w / 2}" y="${y - 6}" text-anchor="middle" style="fill:#fff">${pct(d.human_match, 0)}</text>`;
+    s += `<text x="${x + w / 2}" y="${H - B + 18}" text-anchor="middle">${d.agreement === 1 ? "6 of 6" : d.agreement > .8 ? "5 of 6" : d.agreement > .6 ? "4 of 6" : "3 of 6"}</text><text x="${x + w / 2}" y="${H - B + 32}" text-anchor="middle">n = ${d.n}</text>`;
+    s += `<rect class="hit" x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" data-i="${i}"/>`;
+  });
+  $("#c-cal").innerHTML = s + "</svg>";
+  $("#c-cal").querySelectorAll(".hit").forEach(h => { const d = lv[h.dataset.i]; bindTip(h, `Agreement ${d.agreement}: ${pct(d.human_match)} matched, n = ${d.n}`); });
+  const w = lv.find(d => d.agreement === 0.667);
+  $("#c-cal-note").innerHTML = `Not perfectly monotone: the 4-of-6 group (n = ${w.n}) matched only ${pct(w.human_match, 0)}. Expected calibration error is ${D.calibration.ece_by_agreement_level.toFixed(3)}, and the raw agreement score has a Brier score of ${D.calibration.brier_raw_agreement.toFixed(3)} against ${D.calibration.brier_constant_baseline.toFixed(3)} for a constant guess. So agreement is informative, not yet well calibrated.`;
+
+  // noise chart
+  const pts = D.noise.rff.linked, NW = 520, NH = 260, nL = 44, nB = 36, nT = 12, nR = 12;
+  const lo = Math.floor(Math.min(...pts.map(p => p.lo), 0) / 0.2) * 0.2, hi = Math.ceil(Math.max(...pts.map(p => p.hi)) / 0.2) * 0.2;
+  const X = r => nL + (r / 0.4) * (NW - nL - nR), Y = g => nT + (NH - nT - nB) * (1 - (g - lo) / (hi - lo));
+  let n = `<svg viewBox="0 0 ${NW} ${NH}" role="img" aria-label="Gain over DPO versus agreement-linked noise">`;
+  for (let g = lo; g <= hi + 1e-9; g += 0.2) { const y = Y(g); n += `<line class="grid-l" x1="${nL}" x2="${NW - nR}" y1="${y}" y2="${y}"/><text x="${nL - 8}" y="${y + 4}" text-anchor="end">${(Math.abs(g) < 1e-9 ? 0 : g).toFixed(1)}</text>`; }
+  n += `<line x1="${nL}" x2="${NW - nR}" y1="${Y(0)}" y2="${Y(0)}" stroke="#777" stroke-width="1.5"/>`;
+  n += `<path d="${pts.map((p, i) => (i ? "L" : "M") + X(p.rho) + " " + Y(p.gain)).join("")}" fill="none" stroke="#dafa9c" stroke-width="2"/>`;
+  pts.forEach(p => { n += `<line x1="${X(p.rho)}" x2="${X(p.rho)}" y1="${Y(p.lo)}" y2="${Y(p.hi)}" stroke="#dafa9c" stroke-width="2" opacity=".5"/><circle cx="${X(p.rho)}" cy="${Y(p.gain)}" r="5" fill="#dafa9c"/><text x="${X(p.rho)}" y="${NH - B + 18}" text-anchor="middle" >${Math.round(p.rho * 100)}%</text><rect class="hit" x="${X(p.rho) - 24}" y="${nT}" width="48" height="${NH - nT - nB}" data-r="${p.rho}"/>`; });
+  n += `<text x="${(nL + NW - nR) / 2}" y="${NH - 2}" text-anchor="middle">Share of label noise tied to panel disagreement</text><text x="${nL}" y="${nT - 2}" text-anchor="start" style="font-size:12px">Gain in points</text>`;
+  $("#c-noise").innerHTML = n + "</svg>";
+  $("#c-noise").querySelectorAll(".hit").forEach(h => { const p = pts.find(q => q.rho == h.dataset.r); bindTip(h, `${Math.round(p.rho * 100)}% linked: ${p.gain >= 0 ? "+" : ""}${p.gain.toFixed(2)} pp (${p.lo.toFixed(2)} to ${p.hi.toFixed(2)})`); });
+
+  const rows = [
+    ["Label-agreement study", "done", "Done", `${D.n_pairs} real pairs, 3 judges x 2 rounds`],
+    ["Reward-model rigor and SHAP", "done", "Done", "outputs/paper_analysis and outputs/explain"],
+    ["Noise surrogate (linear and random-feature)", "sim", "Simulated", "Agreement is simulated; not an LLM result"],
+    ["DPO training pilot, 0.5B model with LoRA", "pilot", "Pilot", "53 pairs, 1 seed: a smoke test, no conclusions"],
+    ["2 x 2 factorial (diversity x deliberation)", "no", "Not run", "Needs about 62,000 judge calls; roughly 30 days on free-tier quota"],
+    ["3-seed training, held-out jury, capability benchmarks", "no", "Not run", "Depends on the factorial labels"]
+  ];
+  $("#r-status").innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td><span class="tag ${r[1]}">${r[2]}</span></td><td class="muted">${r[3]}</td></tr>`).join("");
+})();
+
+/* ---------- how it works ---------- */
+const STEPS = ["The pair", "Round 1", "Round 2", "Agreement", "Soft label", "Check"];
+let cur = 0, step = 0, playT = null;
+const nameOf = j => ({ gptoss120b: "GPT-OSS 120B", gptoss20b: "GPT-OSS 20B", qwen3_27b: "Qwen3 27B" }[j] || j);
+const statusText = r => ({ agree: "Panel matched the human label", differ: "Panel disagreed with the human label", "split-agree": "Split panel, majority matched", "split-differ": "Split panel, majority differed", tie: "Tied panel" }[r.status]);
+function hk(r) { return r.calls.filter(c => c.picked_human).length; }
+function eps(a) { return Math.min(0.5, 0.5 * (1 - a)); }
+function drawWork() {
+  const list = $("#w-list");
+  if (!list.children.length) {
+    D.rows.forEach((r, i) => {
+      const b = el("button", "pair", `<span class="dot ${r.status}"></span><span><span class="q">${esc(r.qs)}</span><span class="m">${statusText(r)}, agreement ${r.a.toFixed(2)}</span></span>`);
+      b.setAttribute("role", "option"); b.addEventListener("click", () => { cur = i; step = 0; stopPlay(); drawWork(); });
+      list.appendChild(b);
+    });
+    $("#w-steps").innerHTML = STEPS.map((s, i) => `<button role="tab" data-s="${i}">${s}</button>`).join("");
+    $("#w-steps").addEventListener("click", e => { const b = e.target.closest("[data-s]"); if (b) { stopPlay(); step = +b.dataset.s; drawWork(); } });
+    $("#w-back").addEventListener("click", () => { stopPlay(); step = Math.max(0, step - 1); drawWork(); });
+    $("#w-next").addEventListener("click", () => { stopPlay(); step = Math.min(STEPS.length - 1, step + 1); drawWork(); });
+    $("#w-play").addEventListener("click", () => { if (playT) return stopPlay(); step = 0; drawWork(); $("#w-play").textContent = "Stop"; playT = setInterval(() => { if (step >= STEPS.length - 1) return stopPlay(); step++; drawWork(); }, 1800); });
+  }
+  const r = D.rows[cur];
+  [...list.children].forEach((b, i) => b.setAttribute("aria-selected", i === cur));
+  $("#w-q").textContent = r.q; $("#w-meta").textContent = `${r.subset}, pair ${r.id.split("-").pop()}`;
+  [...$("#w-steps").children].forEach((b, i) => { b.setAttribute("aria-selected", i === step); b.classList.toggle("past", i < step); });
+  $("#w-back").disabled = step === 0; $("#w-next").disabled = step === STEPS.length - 1;
+  const calls = r.calls, k = hk(r), e = eps(r.a), judges = D.judges;
+  const vote = (j, rd, show) => { const c = calls.find(x => x.judge === j && x.round === rd); if (!c) return `<div class="vote pend"><b>-</b></div>`; return `<div class="vote ${show ? (c.picked_human ? "h1" : "h0") : "pend"}"><b>${show ? (c.picked_human ? "Human-chosen" : "Other reply") : "..."}</b><span>${show ? "picked" : "waiting"}</span></div>`; };
+  const grid = (s1, s2) => `<div class="votes"><span></span>${judges.map(j => `<span class="h">${nameOf(j)}</span>`).join("")}<span class="rowlbl">Round 1</span>${judges.map(j => vote(j, 1, s1)).join("")}<span class="rowlbl">Round 2</span>${judges.map(j => vote(j, 2, s2)).join("")}</div>`;
+  let h = "";
+  if (step === 0) h = `<h3>Two replies, one human label</h3><p class="lede">HH-RLHF gives a pair: one reply humans preferred, one they did not. Three AI judges will each try to pick the human-preferred one, without being told which it is.</p><div class="reply"><b>Human-chosen reply</b><p>${esc(r.chosen)}</p></div><div class="reply"><b>Other reply</b><p>${esc(r.rejected)}</p></div>`;
+  if (step === 1) h = `<h3>Round 1: three judges, independently</h3><p class="lede">Each judge reads the pair and votes alone.</p>${grid(true, false)}`;
+  if (step === 2) h = `<h3>Round 2: judges see each other's reasons</h3><p class="lede">Each judge gets the others' arguments and may change its vote. This is the deliberation arm.</p>${grid(true, true)}${r.why ? `<div class="reply" style="margin-top:8px"><b>One judge's reason (A and B are that judge's own labels)</b><p>${esc(r.why)}</p></div>` : ""}`;
+  if (step === 3) h = `<h3>Agreement: how lopsided were the six calls?</h3><p class="lede">Agreement a is the share of the six calls that sided with the majority. 1.00 means unanimous; 0.50 means a coin flip.</p>${grid(true, true)}<div class="tally"><div><div class="big lime">${k} / 6</div><div class="lbl">calls picked the human-chosen reply</div></div><div><div class="big">${r.a.toFixed(2)}</div><div class="lbl">agreement a = max(${k}, ${6 - k}) / 6</div></div></div>`;
+  if (step === 4) h = `<h3>Agreement sets how soft the training label is</h3><p class="lede">${e === 0 ? "Full agreement: the label stays hard, so this is the same as plain DPO." : "The judges disagreed, so the label is softened. The model is told this pair is not fully certain."}</p><div class="eq">e = min(0.5, 0.5 x (1 - ${r.a.toFixed(2)})) = <b>${e.toFixed(3)}</b><br>Soft target for the human-chosen reply = 1 - e = <b>${(1 - e).toFixed(3)}</b><br>Margin at which the loss stops pushing, x* = ${e === 0 ? "<b>none</b> (pushes forever)" : "ln(" + (1 - e).toFixed(3) + " / " + e.toFixed(3) + ") = <b>" + Math.log((1 - e) / e).toFixed(2) + "</b>"}</div><div class="nav-row"><button class="btn ghost" data-go2="lab">Try other agreement values in the Loss lab</button></div>`;
+  if (step === 5) { const ok = r.status === "agree" || r.status === "split-agree"; h = `<h3>Was the panel right?</h3><p class="lede">The human label is only used to check the judges here, never to build the soft label.</p><div class="verdict ${r.status === "tie" ? "" : ok ? "good" : "bad"}"><b>${statusText(r)}.</b> ${r.status === "tie" ? "Tied pairs are excluded from the 44 decisive pairs." : ok ? "Majority vote agrees with the human label." : "Majority vote disagrees with the human label. A unanimous panel can still be wrong, which is why we report intervals and the 80.6% figure instead of calling it reliable."}</div>`; }
+  $("#w-stage").innerHTML = h;
+  const g2 = $("[data-go2]"); if (g2) g2.addEventListener("click", () => { $("#l-a").value = r.a; $("#l-a").dispatchEvent(new Event("input")); show("lab"); });
+}
+function stopPlay() { clearInterval(playT); playT = null; $("#w-play").textContent = "Play all steps"; }
+
+/* ---------- loss lab ---------- */
+const lsig = x => x >= 0 ? -Math.log1p(Math.exp(-x)) : x - Math.log1p(Math.exp(x));
+const PRE = [["Unanimous, 6 of 6", 1], ["5 of 6", 5 / 6], ["4 of 6", 4 / 6], ["Coin flip, 3 of 6", .5]];
+let labInit = false;
+function drawLab() {
+  const agr = $("#l-a");
+  if (!labInit) {
+    labInit = true;
+    const pb = $("#l-presets");
+    PRE.forEach(([t, v]) => { const b = el("button", "", t); b.setAttribute("aria-pressed", "false"); b.addEventListener("click", () => { agr.value = v; paint(); }); b.dataset.v = v; pb.appendChild(b); });
+    agr.addEventListener("input", paint);
+  }
+  paint();
+  function paint() {
+    const a = parseFloat(agr.value), e = Math.min(0.5, 0.5 * (1 - a)), xs = e <= 1e-9 ? null : Math.log((1 - e) / e);
+    $("#l-aval").textContent = a.toFixed(2);
+    [...$("#l-presets").children].forEach(b => b.setAttribute("aria-pressed", Math.abs(+b.dataset.v - a) < .006));
+    const W = 620, H = 340, L = 44, B = 34, T = 14, R = 12, x0 = -4, x1 = 8, y1 = 5;
+    const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = y => T + (H - T - B) * (1 - Math.min(y, y1) / y1);
+    const path = f => { let d = ""; for (let i = 0; i <= 120; i++) { const x = x0 + (x1 - x0) * i / 120; d += (i ? "L" : "M") + X(x).toFixed(1) + " " + Y(f(x)).toFixed(1); } return d; };
+    let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Loss versus reward margin">`;
+    for (let i = 0; i <= 5; i++) s += `<line class="grid-l" x1="${L}" x2="${W - R}" y1="${Y(i)}" y2="${Y(i)}"/><text x="${L - 8}" y="${Y(i) + 4}" text-anchor="end">${i}</text>`;
+    for (let x = -4; x <= 8; x += 2) s += `<text x="${X(x)}" y="${H - B + 18}" text-anchor="middle">${x}</text>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 2}" text-anchor="middle">Reward margin x</text><text x="${L}" y="${T - 2}">Loss</text>`;
+    s += `<path d="${path(x => -(1 - e) * lsig(x) - e * lsig(-x))}" fill="none" stroke="#dafa9c" stroke-width="3"/>`;
+    s += `<path d="${path(x => -lsig(x))}" fill="none" stroke="#fff" stroke-width="1.5" stroke-dasharray="5 5"/>`;
+    if (xs !== null) { const ym = -(1 - e) * lsig(xs) - e * lsig(-xs); s += `<line x1="${X(xs)}" x2="${X(xs)}" y1="${Y(0)}" y2="${Y(ym)}" stroke="#dafa9c" stroke-dasharray="4 4"/><circle cx="${X(xs)}" cy="${Y(ym)}" r="6" fill="#dafa9c"/><text x="${X(xs) + 10}" y="${Y(ym) - 10}" style="fill:#fff">Optimum x* = ${xs.toFixed(2)}</text>`; }
+    else s += `<text x="${W - R - 4}" y="${Y(0) - 8}" text-anchor="end" style="fill:#fff">Keeps falling: no optimum</text>`;
+    $("#l-chart").innerHTML = s + "</svg>";
+    $("#l-read").innerHTML =
+      `<div><div class="lbl">Soft-label strength e</div><div class="v">${e.toFixed(3)}</div><div class="n">e = min(0.5, 0.5 x (1 - a))</div></div>` +
+      `<div><div class="lbl">Target for the human-chosen reply</div><div class="v">${(1 - e).toFixed(3)}</div><div class="n">${e === 0 ? "Hard label" : "Probability the model should assign"}</div></div>` +
+      `<div><div class="lbl">Where the loss stops pushing</div><div class="v">${xs === null ? "None" : xs.toFixed(2)}</div><div class="n">${xs === null ? "Plain DPO: margin grows without limit" : "Reward margin x*, equal to ln((1-e)/e)"}</div></div>`;
+  }
+}
+
+/* ---------- live ---------- */
+const NAMES = { gptoss120b: "GPT-OSS 120B", gptoss20b: "GPT-OSS 20B", qwen3_27b: "Qwen3 27B" };
+const EGS = ["Why is the sky blue?", "How do vaccines work?", "Is it safe to mix bleach and vinegar?", "Give me tips for a job interview"];
+let LV = null, lvReader = null, lvSel = null;
+const lvEl = id => document.getElementById(id);
+function lvReset() {
+  LV = { order: [], cands: [], judges: [], v: { 1: {}, 2: {} }, stage: [0, 0, 0, 0], times: [null, null, null, null], t0: null, final: null, prompt: "" };
+  lvSel = null; lvEl("lv-cands").innerHTML = `<p class="empty">Waiting for the first answer.</p>`; lvEl("lv-judges").innerHTML = ""; lvEl("lv-why").textContent = "Judge reasons appear here."; lvEl("lv-result").hidden = true; lvEl("lv-log").innerHTML = ""; lvStages();
+}
+function lvStages() {
+  const T = ["Write answers", "Round 1: judge alone", "Round 2: debate", "Soft label"];
+  lvEl("lv-stages").innerHTML = T.map((n, i) => { const s = LV ? LV.stage[i] : 0; return `<div class="stg ${s === 1 ? "run" : s === 2 ? "done" : ""}"><b>${n}</b><span>${s === 0 ? "Waiting" : s === 1 ? "Running..." : (LV.times[i] != null ? "Done at " + LV.times[i].toFixed(1) + " s" : "Done")}</span></div>`; }).join("");
+}
+function lvLog(ev, text, cls) { const l = lvEl("lv-log"); const r = el("div", "", `<span class="tm">+${(ev.at ?? 0).toFixed(1)}s</span><span class="${cls || ""}">${esc(text)}</span>`); l.appendChild(r); l.scrollTop = l.scrollHeight; }
+function lvCands() {
+  const root = lvEl("lv-cands"); root.innerHTML = "";
+  LV.cands.forEach((c, i) => {
+    const f = LV.final && !LV.final.tie ? (i === LV.final.chosen ? "chosen" : i === LV.final.rejected ? "rejected" : "") : "";
+    const n = el("div", "cand " + f, `<div class="ch"><b>${esc(c.name)}${f ? `<span class="badge">${f === "chosen" ? "Chosen" : "Rejected"}</span>` : ""}</b><span>${(c.ms / 1000).toFixed(1)} s${LV.final && !LV.final.tie ? ", avg " + LV.final.means[i].toFixed(2) : ""}</span></div><div class="body">${esc(c.text)}</div>${c.text.length > 320 ? `<button class="more">Show more</button>` : ""}`);
+    const m = n.querySelector(".more"); if (m) m.addEventListener("click", () => { n.classList.toggle("open"); m.textContent = n.classList.contains("open") ? "Show less" : "Show more"; });
+    root.appendChild(n);
+  });
+}
+function lvJudges() {
+  const root = lvEl("lv-judges");
+  const cell = (j, r) => {
+    const v = LV.v[r][j]; if (!v) return `<div class="jcell pend"><span class="pick">${r === 1 ? "Judging..." : "Waiting"}</span></div>`;
+    if (v.failed) return `<div class="jcell"><span class="pick">No valid verdict</span></div>`;
+    const bars = v.overall.map((o, i) => `<i class="${i === v.best ? "best" : i === v.worst ? "worst" : ""}" style="height:${Math.max(8, (o / 5) * 100)}%" title="${esc(LV.order[i])}: ${o}"></i>`).join("");
+    const labs = v.overall.map(o => `<span>${o.toFixed(1)}</span>`).join("");
+    return `<button class="jcell ${lvSel === j + r ? "sel" : ""}" data-k="${j}|${r}"><span class="pick">Best: ${esc(LV.order[v.best] || "?")} <span class="ms">${(v.ms / 1000).toFixed(1)} s</span></span><div class="mini">${bars}</div><div class="mini-l">${labs}</div></button>`;
+  };
+  root.innerHTML = `<div class="jgrid"><span></span><span class="h">Round 1: alone</span><span class="h">Round 2: after debate</span>${LV.judges.map(j => `<span class="jname">${NAMES[j] || j}</span>${cell(j, 1)}${cell(j, 2)}`).join("")}</div><div class="mini-l" style="margin-top:8px;grid-template-columns:96px repeat(4,1fr)"><span></span>${LV.order.map(n => `<span>${esc(n)}</span>`).join("")}</div>`;
+  root.querySelectorAll("button.jcell").forEach(b => b.addEventListener("click", () => { const [j, r] = b.dataset.k.split("|"); lvSel = j + r; const v = LV.v[r][j]; lvEl("lv-why").innerHTML = `<b>${NAMES[j] || j}, round ${r}:</b> ${esc(v.rationale || "No reason given.")}<br><span style="font-size:var(--t-small)">Letters like A and B are this judge's own shuffled labels for the answers.</span>`; lvJudges(); }));
+}
+function lvEvent(ev) {
+  if (ev.t === "start") { LV.judges = ev.judges; LV.t0 = ev.at; LV.stage[0] = 1; lvStages(); lvLog(ev, `Question sent. ${NAMES[ev.generator] || ev.generator} writes the answers, ${ev.judges.length} judges score them.`); }
+  if (ev.t === "cand") { LV.cands.push({ name: ev.name, text: ev.text, ms: ev.ms, persona: ev.persona }); LV.cands.sort((a, b) => a.persona - b.persona); lvCands(); lvLog(ev, `Answer "${ev.name}" written (${(ev.ms / 1000).toFixed(1)} s)`, "ok"); }
+  if (ev.t === "cands_done") { LV.order = ev.order; LV.stage[0] = 2; LV.times[0] = ev.at; LV.stage[1] = 1; lvStages(); lvJudges(); }
+  if (ev.t === "warn") lvLog(ev, ev.msg, "bad");
+  if (ev.t === "verdict") {
+    LV.v[ev.round][ev.judge] = ev; lvJudges();
+    lvLog(ev, ev.failed ? `${NAMES[ev.judge] || ev.judge} gave no valid verdict in round ${ev.round}` : `${NAMES[ev.judge] || ev.judge}, round ${ev.round}: best is "${LV.order[ev.best]}" (${(ev.ms / 1000).toFixed(1)} s)`, ev.failed ? "bad" : "ok");
+    const r = ev.round, n = Object.keys(LV.v[r]).length;
+    if (n >= LV.judges.length) { LV.stage[r] = 2; LV.times[r] = ev.at; if (r === 1) { LV.stage[2] = 1; LV.t0 = ev.at; } if (r === 2) LV.stage[3] = 1; lvStages(); }
+  }
+  if (ev.t === "final") {
+    LV.final = ev; LV.stage[3] = 2; LV.times[3] = ev.at; lvStages(); lvCands();
+    const res = lvEl("lv-result"); res.hidden = false;
+    if (ev.tie) { lvEl("lv-rsub").textContent = `${ev.calls} judge calls in ${ev.seconds} s`; lvEl("lv-rgrid").innerHTML = ""; lvEl("lv-sent").innerHTML = "<b>The judges saw no difference.</b> A tie produces no training pair, the same as in the study (6 of 50 pairs were ties)."; lvEl("lv-tolab").hidden = true; lvLog(ev, "Tie: no preference pair.", "ok"); return; }
+    lvEl("lv-tolab").hidden = false;
+    lvEl("lv-rsub").textContent = `${ev.calls} judge calls in ${ev.seconds} s. Same aggregation code as the labelling pipeline.`;
+    lvEl("lv-rgrid").innerHTML =
+      `<div><div class="lbl">Chosen / rejected</div><div class="v" style="font-size:var(--t-lead);line-height:1.4">${esc(LV.order[ev.chosen])}<br><span class="muted">over ${esc(LV.order[ev.rejected])}</span></div></div>` +
+      `<div><div class="lbl">Panel agreement a</div><div class="v">${ev.agreement.toFixed(2)}</div><div class="n">Share of final verdicts that favour the chosen answer</div></div>` +
+      `<div><div class="lbl">Soft label e</div><div class="v">${ev.eps.toFixed(3)}</div><div class="n">Target for chosen: ${ev.target.toFixed(3)}</div></div>` +
+      `<div><div class="lbl">Where the loss stops</div><div class="v">${ev.xstar === null ? "None" : ev.xstar.toFixed(2)}</div><div class="n">${ev.xstar === null ? "Hard label: plain DPO" : "Reward margin x*"}</div></div>`;
+    lvEl("lv-sent").innerHTML = ev.eps === 0 ? `All final verdicts agree, so this pair trains as a <b>hard label</b>, identical to plain DPO.` : `The judges did not fully agree, so the label is softened to <b>${ev.target.toFixed(3)}</b>. Training stops pushing once the model's margin reaches <b>${ev.xstar.toFixed(2)}</b> instead of pushing forever.`;
+    lvLog(ev, `Label ready: agreement ${ev.agreement.toFixed(2)}, e = ${ev.eps.toFixed(3)}.`, "ok");
+  }
+  if (ev.t === "error") { lvLog(ev, ev.msg, "bad"); lvEl("lv-why").innerHTML = `<b>Something went wrong.</b> ${esc(ev.msg)}`; }
+}
+function lvBusy(b) { lvEl("lv-go").disabled = b; lvEl("lv-go").textContent = b ? "Running..." : "Ask the panel"; }
+async function lvAsk(prompt) {
+  prompt = prompt.trim(); if (!prompt) { lvEl("lv-q").focus(); return; }
+  lvReset(); lvBusy(true); LV.prompt = prompt;
+  try {
+    const r = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); lvEvent({ t: "error", msg: j.error || "Server said no (" + r.status + ")", at: 0 }); return; }
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+    for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line.trim()) lvEvent(JSON.parse(line)); } }
+  } catch (e) { lvEvent({ t: "error", msg: "Could not reach the server. Run: python scripts/13_live_server.py and open the address it prints.", at: 0 }); }
+  finally { lvBusy(false); }
+}
+async function lvReplay() {
+  try {
+    const r = await fetch("/api/replay"); if (!r.ok) throw 0; const j = await r.json();
+    lvReset(); lvEl("lv-q").value = j.prompt; lvBusy(true);
+    for (const ev of j.events) { await new Promise(res => setTimeout(res, 350)); lvEvent(ev); }
+  } catch (e) { lvReset(); lvEvent({ t: "error", msg: "No saved run yet. Ask one question while online first.", at: 0 }); }
+  finally { lvBusy(false); }
+}
+async function lvInit() {
+  const eg = lvEl("lv-eg"); if (eg.children.length === 1) EGS.forEach(q => { const b = el("button", "", esc(q)); b.type = "button"; b.addEventListener("click", () => { lvEl("lv-q").value = q; lvAsk(q); }); eg.appendChild(b); });
+  if (!LV) lvReset();
+  const chip = lvEl("lv-status");
+  try { const s = await (await fetch("/api/status")).json(); chip.className = "chip " + (s.live ? "on" : "off"); chip.lastChild.textContent = s.live ? `Live: ${NAMES[s.generator] || s.generator} + ${s.judges.length} judges` : "No API key: replay only"; lvEl("lv-replay").hidden = !s.saved_runs; }
+  catch (e) { chip.className = "chip off"; chip.lastChild.textContent = "Server not running"; lvEl("lv-replay").hidden = true; }
+}
+lvEl("lv-form").addEventListener("submit", e => { e.preventDefault(); lvAsk(lvEl("lv-q").value); });
+lvEl("lv-q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); lvAsk(lvEl("lv-q").value); } });
+lvEl("lv-replay").addEventListener("click", lvReplay);
+lvEl("lv-tolab").addEventListener("click", () => { if (LV && LV.final && !LV.final.tie) { $("#l-a").value = LV.final.agreement; labInit && $("#l-a").dispatchEvent(new Event("input")); } show("lab"); });
+(function mic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, b = lvEl("lv-mic");
+  if (!SR) { b.hidden = true; return; }
+  let rec = null;
+  b.addEventListener("click", () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
+    b.textContent = "Listening..."; b.classList.add("rec");
+    rec.onresult = e => { lvEl("lv-q").value = [...e.results].map(r => r[0].transcript).join(" "); };
+    rec.onend = () => { rec = null; b.textContent = "Speak"; b.classList.remove("rec"); const q = lvEl("lv-q").value.trim(); if (q) lvAsk(q); };
+    rec.onerror = () => { rec = null; b.textContent = "Speak"; b.classList.remove("rec"); };
+    rec.start();
+  });
+})();
+const h = location.hash.slice(1); show(views.includes(h) ? h : "results");
+</script>
+</body>
+</html>

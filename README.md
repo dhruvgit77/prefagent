@@ -1,12 +1,150 @@
-# Deliberation or Diversity? Multi-Agent AI Feedback for DPO on Small LMs
+# PrefAgent: Deliberation or Diversity?
 
-Research code for studying **what makes multi-agent AI feedback effective** as a
-replacement for human preference labels when aligning small language models
-with Direct Preference Optimization (DPO) — at $0 compute cost.
+**Disagreement-aware multi-agent AI feedback for Direct Preference Optimization of small language models.**
 
-> **Presenting this project?** See [PRESENTATION_GUIDE.md](PRESENTATION_GUIDE.md) for
-> the demo script, every result with its source file, what is and isn't done yet,
-> and likely questions.
+Human preference labels are expensive. PrefAgent asks whether a panel of free AI judges can replace
+them when aligning a small language model with DPO, and what to do when the judges disagree. The
+project has two parts: a research pipeline (labelling, training, evaluation, statistics) and a
+presentation layer (a project site, an interactive results console and a live demo).
+
+Authors: Dhruv Singhal, Dhruv Patel, Hrishita Sharma. Supervisor: Dr Suma B, Associate Professor,
+RV College of Engineering, Bengaluru.
+
+> **Status, stated plainly.** The label-agreement study and the analysis are real and complete at
+> pilot scale (50 judged pairs). The noise study is a simulation. The DPO training run is a
+> one-seed smoke test. The central 2 x 2 factorial and the multi-seed training are **not run**,
+> because they need about 30 days of free-tier API quota. See [EXPERIMENT_STATUS.md](EXPERIMENT_STATUS.md).
+
+## The idea in one minute
+
+Plain DPO treats every preference label as certain. AI judges are not certain: sometimes all of
+them agree, sometimes they split. We turn the panel's agreement `a` into a soft label:
+
+```
+e = min(0.5, 0.5 * (1 - a))                 # label-softening strength
+loss = -(1 - e) * log s(x) - e * log s(-x)   # x = beta * reward margin, s = sigmoid
+x* = ln((1 - e) / e)                         # the margin where the loss stops pushing
+```
+
+With `a = 1` (unanimous) `e = 0` and this is plain DPO, which pushes the margin up forever. With
+`a = 0.5` (a 3-3 split) `e = 0.25` and the loss has a finite optimum at `x* = ln 3 = 1.10`.
+
+The 2 x 2 design separates two ingredients of multi-agent feedback at equal compute (6 judge calls
+per prompt): **diversity** (1 persona vs 4 personas writing the candidates) and **deliberation**
+(1 judge sampled 6 times vs 3 judges over 2 rounds, where round 2 sees round 1).
+
+## What has actually been measured
+
+All numbers below come from files in `outputs/`, traced in [RESULTS_PROVENANCE.md](RESULTS_PROVENANCE.md).
+
+| Result | Value | Status |
+|---|---|---|
+| Judged pairs (HH-RLHF, 3 judges x 2 rounds) | 50 (44 decisive, 6 ties) | Real |
+| Panel vs human label, overall | 31 / 44 = 70.5% | Real |
+| Unanimous panel vs human | 25 / 31 = 80.6% (95% Wilson 63.7 to 90.8) | Real |
+| Split panel vs human | 6 / 13 = 46.2% (95% Wilson 23.2 to 70.9) | Real |
+| Unanimous vs split | Fisher exact p = 0.033, odds ratio 4.86 | Real, small sample |
+| Judge consistency | Fleiss kappa = 0.728 | Real |
+| Calibration of raw agreement | Brier 0.223 vs 0.208 constant baseline; ECE 0.235 | Real: informative, not well calibrated |
+| Soft labels under agreement-linked noise | +0.42 pp over DPO at 40% noise (CI 0.15 to 0.68), random-feature reward model | **Simulated** |
+| Soft labels under uniform noise | no gain | **Simulated** |
+| DPO training | Qwen2.5-0.5B + LoRA, 53 pairs, 1 seed | **Pilot only, no conclusions** |
+| 2 x 2 factorial, 3-seed training, held-out jury, capability benchmarks | | **Not run** |
+
+Honest caveats: the 4-of-6 agreement group (n = 7) matched the human label only 14% of the time, so
+agreement is not monotone; the sample is small; and the simulation shows when soft labels *can* help,
+not that they do on an LLM.
+
+## Quick start
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-agents.txt
+cp .env.example .env        # fill in free API keys (Groq is enough for the live demo)
+pytest -q                   # 85 tests, no network or keys needed
+```
+
+### See it (no API key needed)
+
+```bash
+python scripts/12_build_site.py     # builds site/index.html and site/demo.html
+open site/demo.html                 # or just double-click it
+```
+
+### Show it live
+
+```bash
+python scripts/13_live_server.py    # prints the address, e.g. http://127.0.0.1:8000/
+```
+
+## The presentation layer
+
+| File | What it is |
+|---|---|
+| `site/index.html` | The project site: hero with a real judged prompt, an interactive loss explorer, real judged pairs, results charts, an honest done / simulated / pilot / not-run board. |
+| `site/demo.html` | The presenting console, four views (keys 1 to 4), described below. |
+| `site/explorer.html` | The offline label explorer (every prompt, persona answer and judge score). |
+| `site/assets/prefagent-paper.pdf` | The paper. |
+
+**The console (`site/demo.html`)**
+
+1. **Results.** The one finding first: a unanimous panel matches humans 80.6% of the time, a split panel 46.2%, with intervals, calibration, the simulated noise study, and a status table.
+2. **Ask the panel (live).** Type or speak a question. The real pipeline writes four candidate answers (direct, step by step, expert, sceptic), three judges score them, then see each other's verdicts and score again. The page streams every step, shows each judge's pick, scores and reasons, a timed log of every model call, and ends with the training label that question would produce (chosen vs rejected, agreement, soft label, margin). It needs the server.
+3. **How it works.** Pick one of eight real judged pairs and step through the votes, agreement, soft label and check.
+4. **Loss lab.** A slider and presets for panel agreement; plain DPO and disagreement-aware DPO loss curves with the optimum marked.
+
+**Live server notes (`scripts/13_live_server.py`)**
+
+- One question costs 4 generation calls plus 6 judge calls against the free-tier quotas in `configs/agents.yaml`. Responses are cached, so repeating a question is free. Typical run: about 11 seconds.
+- It uses the same `Judge` and aggregation code as the labelling pipeline, so the live label matches what training would use.
+- Every finished run is saved to `outputs/live/`. The **Replay last run** button replays it with no network, as a safety net.
+- It listens on `127.0.0.1` only, keeps API keys server-side, runs one question at a time, and takes the next free port if the default is busy (`--port N` to choose).
+- Voice input uses the browser's built-in speech recognition (Chrome). It is hidden where unsupported.
+
+The pages follow one house style (Hanken Grotesk, soot and lime, no gradients or resting shadows) and
+were checked in a real browser at 1440, 768 and 390 px with the taste-skill inspector (0 failures).
+
+## Documents
+
+| File | Purpose |
+|---|---|
+| [paper/v2/paper_v2.pdf](paper/v2/paper_v2.pdf) | The IEEE-format paper (target: IEEE Transactions on Artificial Intelligence), source in `paper_v2.tex`. |
+| [EXPERIMENT_STATUS.md](EXPERIMENT_STATUS.md) | Every experiment: done, simulated, pilot or not run; evidence file, script, quota budget and run order. |
+| [RESULTS_PROVENANCE.md](RESULTS_PROVENANCE.md) | Each headline number mapped to its JSON file, key and script. |
+| [PRESENTATION_GUIDE.md](PRESENTATION_GUIDE.md) | Demo script and likely questions. |
+| [docs/](docs/) | The original research report, PRD, TRD and implementation guide. |
+
+## Running the real experiments
+
+The labelling budget for the full plan is about 62,000 API calls (29,200 / 24,400 / 8,800 for GPT-OSS 120B,
+GPT-OSS 20B and Qwen3 27B), roughly 30 days at 1,000 calls per model per day on free tiers. All calls are
+cached and the run is resumable, so it can be done in daily batches.
+
+```bash
+python scripts/02_label.py budget       # calls and days per model, spends nothing
+python scripts/02_label.py pilot --limit 20
+python scripts/02_label.py run          # resumable; re-run after any stop
+python scripts/02_label.py pairs --split train
+python scripts/03_train.py              # GPU (Colab / Kaggle T4)
+python scripts/04_evaluate.py all
+```
+
+Analysis and figures from the existing 50-pair study:
+
+```bash
+python scripts/09_paper_analysis.py         # agreement, Fisher, kappa, calibration
+python scripts/10_reward_model_rigor.py     # reward-model cross-validation
+python scripts/11_noise_surrogate.py        # simulated noise study (linear and RFF)
+```
+
+## Limitations
+
+- Pilot scale: 50 pairs, three judges from two model families, one dataset (HH-RLHF).
+- Agreement is informative but not calibrated; the soft-label rule is a simple linear map, not learned.
+- The noise-study gain is simulated and small (under 0.5 pp); do not read it as an LLM result.
+- The DPO run is a smoke test with one seed. No claim about downstream quality is supported yet.
+- Some paper citations were written from memory and still need verification against the sources, and the
+  department line, corresponding author and author biographies are not filled in.
 
 ## Research questions
 
@@ -32,10 +170,13 @@ configs/          All experiment parameters (YAML). Code never hard-codes them.
   eval.yaml         win-rate jury, benchmarks, statistics
   experiments.yaml  the experiment matrix (conditions × models × seeds)
 src/prefagent/    Library code (config, LLM client, agents, data, train, eval, explain)
-scripts/          Numbered CLI entry points, one per pipeline stage
-tests/            Unit tests for parsing, schema and statistics
+scripts/          Numbered CLI entry points, one per stage (01-08 pipeline, 09-11 paper analysis,
+                    12 site builder, 13 live demo server) and templates/ for the pages
+site/             Generated project site and demo console (open index.html or demo.html)
+paper/            IEEE paper sources and PDFs (v2 is current)
+tests/            Unit tests for parsing, schema, statistics, disagreement loss and the site build
 data/             Generated datasets (git-ignored)
-outputs/          Checkpoints, logs, results (git-ignored)
+outputs/          Checkpoints, logs, results, saved live runs (git-ignored)
 docs/             Original project documents (research report, PRD, TRD, guide)
 ```
 
